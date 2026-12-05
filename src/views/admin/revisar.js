@@ -47,8 +47,6 @@ const REFUND_WHY = {
 const PAYMENT_WHY = {
   fee_missing: "Mercado Pago no informó la comisión de TuTiempo",
   fee_mismatch: "la comisión de TuTiempo que informó Mercado Pago no coincide con la calculada",
-  // D30 (el texto con los dos números lo arma paymentWhy)
-  mp_cost_mismatch: "la comisión de Mercado Pago no es la del plazo elegido",
   // 4/11 · Bloque 4: es la de otro plazo de la tabla; el plazo no se cambió solo (se le avisó al profesional)
   mp_term_mismatch: "la comisión de Mercado Pago es la de otro plazo, no la del que eligió el profesional en Horarios (se le avisó; el plazo no se cambió)",
   amount_over: "pagó más de lo que debía (la diferencia no se devolvió sola)",
@@ -105,8 +103,12 @@ function diagLine(diag) {
   ].filter(Boolean);
   return `<span class="hint">${esc(bits.join(" · "))}</span>${diag.manifest ? `<span class="hint">Texto firmado: <code>${esc(diag.manifest)}</code></span>` : ""}`;
 }
+// D48 (4/12): el costo de Mercado Pago distinto de la tabla de plazos ya no se revisa. La base ya no lo marca; un pago
+// viejo que lo traiga junto con otro motivo se sigue mostrando por ese otro, sin esta línea
+const HIDDEN_REASONS = ["mp_cost_mismatch"];
+const shownReasons = (payment) => (payment.review_reasons || []).filter((reason) => !HIDDEN_REASONS.includes(reason));
 const paymentWhy = (reason, payment) =>
-  (reason === "mp_cost_mismatch" || reason === "mp_term_mismatch") && payment && payment.mp_cost != null
+  reason === "mp_term_mismatch" && payment && payment.mp_cost != null
     ? `${PAYMENT_WHY[reason]}: cobró ${money(payment.mp_cost)} y se esperaba ${money(payment.mp_cost_expected)} (revisar que el plazo del perfil del profesional sea el de su cuenta)`
     : PAYMENT_WHY[reason] || (/^unregistered_/.test(reason) ? "aviso de un pago que no está registrado" : /^error/.test(reason) ? "error al procesarlo: " + reason.slice(7) : reason);
 // formulario de "Devolver" (D20): monto (por defecto lo que falta devolver) y nota obligatoria; la devolución la hace
@@ -142,7 +144,7 @@ export function admReview() {
     return '<div class="skel" style="min-height:60px"></div>';
   }
   const refunds = data.refunds || [];
-  const payments = data.payments || [];
+  const payments = (data.payments || []).filter((payment) => !(payment.review_reasons || []).length || shownReasons(payment).length);
   // v2 (3/11): los avisos de Mercado Pago descartados o recuperados son informativos: se pueden borrar (los borrados no
   // vuelven); los pagos y devoluciones para resolver salen solos al resolverlos
   // 7/11: además, se borran solos una vez leídos (se ven en una visita y en la siguiente ya no están)
@@ -160,7 +162,7 @@ export function admReview() {
      <span class="hint">${refund.status === "failed" ? `${ic("error")} Falló: ya no se reintenta sola` : `${ic("actualizar")} Reintentando · ${refund.attempts} intento${refund.attempts === 1 ? "" : "s"}${refund.next_attempt_at ? " · próximo " + esc(dmyIso(refund.next_attempt_at)) : ""}`}${refund.last_error ? " · Último error: " + esc(refund.last_error) : ""}</span>
      ${open.k === "refund" && open.id === refund.id ? resolveForm("refund", refund.id) : `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px"><button class="btn btn-ghost btn-sm" data-act="admRetry" data-id="${refund.id}">Reintentar</button><button class="btn btn-ghost btn-sm" data-act="admResolveOpen" data-k="refund" data-id="${refund.id}">Resuelto a mano</button></div>`}</div></li>`;
   const paymentLi = (payment) => `<li><div><b>Pago ${esc(payment.mp_payment_id)} de ${money(payment.amount)} · ${esc(payment.provider_name || "Profesional")}</b>
-     <span>${esc(payment.client_name || "")}${payment.client_name ? " · " : ""}${(payment.review_reasons || []).map((reason) => esc(paymentWhy(reason, payment))).join(" · ")}</span>
+     <span>${esc(payment.client_name || "")}${payment.client_name ? " · " : ""}${shownReasons(payment).map((reason) => esc(paymentWhy(reason, payment))).join(" · ")}</span>
      ${payment.refundable_from_app === false ? '<span class="hint">No es de una cuenta de TuTiempo: la devolución se hace a mano.</span>' : ""}
      ${open.k === "payment" && open.id === payment.id ? resolveForm("payment", payment.id) : open.k === "refundNew" && open.id === payment.id ? refundForm(payment) : open.k === "reprocess" && open.id === payment.id ? reprocessForm(payment.id) : `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">${payment.reprocessable ? `<button class="btn btn-ghost btn-sm" data-act="admResolveOpen" data-k="reprocess" data-id="${payment.id}">Reprocesar</button>` : ""}${payment.refundable_from_app !== false && +payment.refundable > 0 ? `<button class="btn btn-ghost btn-sm" data-act="admResolveOpen" data-k="refundNew" data-id="${payment.id}">Devolver</button>` : ""}<button class="btn btn-ghost btn-sm" data-act="admResolveOpen" data-k="payment" data-id="${payment.id}">Resuelto a mano</button></div>`}</div></li>`;
   // cuenta de Mercado Pago que no puede cobrar o devolver por su llave: sale sola cuando se renueva o el prestador reconecta
