@@ -372,9 +372,9 @@ ok("D30: mp-webhook confirma y guarda la comisión de Mercado Pago informada y l
 const b31 = await book();
 mp.pago({ id: "9031", collector: "1001", status: "approved", amount: 6337, fee: 1000, mpfee: 400, ref: b31.join(",") });
 r = await webhook(pid, A.id, "9031");
-ok("D30: si Mercado Pago cobró un % que no es de ningún plazo → turno confirmado, pago para revisar y aviso al prestador con los dos números",
+ok("D48 (4/12): si Mercado Pago cobró un % que no es de ningún plazo → turno y pago confirmados (sin revisión), costo guardado y aviso al prestador con los dos números",
    r.status === 200 && (await st(b31[0])) === "confirmed"
-   && JSON.stringify(await one("select review_reasons from payments where mp_payment_id = '9031'")) === '["mp_cost_mismatch"]'
+   && JSON.stringify((await q("select outcome, review_reasons, mp_cost from payments where mp_payment_id = '9031'"))[0]) === JSON.stringify({ outcome: "confirmed", review_reasons: [], mp_cost: 400 })
    && String(await one("select body from provider_notices where provider_id = $1 and kind = 'mp_cost'", [pid])).includes("($400) en vez de 5,31% ($336)"));
 // 4/11 · Bloque 4: la comisión es la de «al instante» → el webhook NO cambia el plazo: confirma, manda el pago a revisar
 // (mp_term_mismatch) y le avisa al profesional con los dos plazos
