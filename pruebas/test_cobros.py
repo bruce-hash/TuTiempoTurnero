@@ -848,10 +848,8 @@ pm31 = q("select outcome, review_reasons, mp_cost, mp_cost_expected from payment
 ok("D48 (4/12): Mercado Pago cobró un % que no es el de ningún plazo (6,31%): el turno y el pago se confirman (ya no va a revisar) y se guardan los dos números",
    bk(b31)[0] == "confirmed" and pm31 == ("confirmed", [], 400, 336)
    and one("select payout_term from provider_settings where provider_id = %s", (pid,)) == "d10")
-nt = one("select body from provider_notices where provider_id = %s and kind = 'mp_cost' and ref = 'costo-P-D30-MAL'", (pid,))
-ok("D30: el prestador recibe el aviso con los dos números", nt is not None and "6,31% ($400)" in nt and "5,31% ($336)" in nt)
-ok("v2: el aviso ya no manda a «tu perfil (Cobros)»: «Si tu cuenta tiene otras tasas, avisanos.»",
-   nt.endswith("en el pago n° P-D30-MAL. Si tu cuenta tiene otras tasas, avisanos.") and "Cobros" not in nt)
+ok("D53 (6/12): el prestador ya no recibe el aviso de la campanita por ese costo (sigue guardado en el pago)",
+   one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_cost' and ref = 'costo-P-D30-MAL'", (pid,)) == 0)
 ok("D48 (4/12): ese pago ya no aparece en Para revisar del admin", not any(x["mp_payment_id"] == "P-D30-MAL"
    for x in one("select admin_review()", uid=adm)["payments"]))
 r32 = book(sv, at(28, 11), cli)[0][0]; b32 = r32["booking_ids"][0]
