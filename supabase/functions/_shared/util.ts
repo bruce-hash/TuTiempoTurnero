@@ -294,6 +294,8 @@ async function plainTokens(db: SupabaseClient, acc: MpAccount): Promise<{ access
     await db.rpc("mp_account_error", {
       p_account: acc.id, p_error: plaintext ? "Llave sin cifrar: hay que volver a conectar la cuenta" : String((e as Error).message).slice(0, 200),
       p_expired: plaintext,
+      // la clave del servidor mal cargada no es problema del negocio: sin aviso
+      p_notify: plaintext,
     });
     return null;
   }
@@ -307,6 +309,16 @@ const msLeft = (acc: MpAccount) => (acc.expires_at ? new Date(acc.expires_at).ge
 async function usable(db: SupabaseClient, acc: MpAccount | null, charge?: boolean): Promise<string | null> {
   if (!acc?.access_token || acc.status === "purged" || (charge && acc.status !== "active") || msLeft(acc) <= 0) return null;
   return (await plainTokens(db, acc))?.access ?? null;
+}
+// guarda la llave renovada; hasta 4 intentos (0,5 s, 1 s, 2 s entre uno y otro). Exportada para las pruebas.
+export async function saveRefreshed(db: SupabaseClient, args: Record<string, unknown>, waits = [500, 1000, 2000]): Promise<boolean> {
+  for (let i = 0; ; i++) {
+    const res = await Promise.resolve(db.rpc("mp_account_refreshed", args)).catch((e) => ({ error: { message: String(e) } }));
+    if (!res.error) return true;
+    console.error("mp_account_refreshed", args.p_account, `intento ${i + 1}`, res.error.message);
+    if (i >= waits.length) return false;
+    await new Promise((ok) => setTimeout(ok, waits[i]));
+  }
 }
 export async function accountToken(db: SupabaseClient, acc: MpAccount | null, opts: { days?: number; charge?: boolean } = {}): Promise<string | null> {
   const days = opts.days ?? 15;
@@ -330,12 +342,20 @@ export async function accountToken(db: SupabaseClient, acc: MpAccount | null, op
   }).catch(() => null);
   const tok = r ? await r.json().catch(() => ({})) : {};
   if (r?.ok && tok.access_token) {
-    await db.rpc("mp_account_refreshed", {
+    // R-T1: Mercado Pago ya invalidó el refresh_token viejo, así que la llave nueva no se puede perder: se cifra una vez
+    // y se reintenta guardarla. Si igual no se guarda, la operación sigue con la llave nueva y la cuenta queda con el
+    // error (aviso al negocio para reconectar antes de que venza la guardada).
+    const args = {
       p_account: cur.id,
       p_access: await encryptToken(tok.access_token, cur.provider_id, cur.mp_user_id, "access_token"),
       p_refresh: tok.refresh_token ? await encryptToken(tok.refresh_token, cur.provider_id, cur.mp_user_id, "refresh_token") : null,
       p_expires_in: Number(tok.expires_in) || 0,
-    });
+    };
+    if (!(await saveRefreshed(db, args))) {
+      console.error("MP refresh: no se pudo guardar la llave renovada", cur.id);
+      await db.rpc("mp_account_error", { p_account: cur.id, p_error: "No se pudo guardar la llave renovada", p_expired: false })
+        .then(({ error }) => { if (error) console.error("mp_account_error", cur.id, error.message); }, () => {});
+    }
     return opts.charge && cur.status !== "active" ? null : tok.access_token;
   }
   // falló: si mientras tanto otro proceso ya la renovó (cambió el refresh_token), se usa esa y no hay error

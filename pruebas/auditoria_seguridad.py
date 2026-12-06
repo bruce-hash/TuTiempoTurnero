@@ -132,7 +132,7 @@ finding("S12", "funciones (invoker) sin search_path fijo: " + ", ".join(inv_no_p
 
 print("\n# 2. Qué puede hacer la anon key (visitante anónimo o atacante con la clave pública)")
 for t in ["bookings", "profiles", "provider_private", "provider_clients", "client_messages", "payments", "refunds",
-          "mp_accounts", "mp_oauth_states", "email_outbox", "wallets", "wallet_movements", "app_admins", "admin_notes",
+          "mp_accounts", "mp_account_log", "mp_oauth_states", "email_outbox", "wallets", "wallet_movements", "app_admins", "admin_notes",
           "waitlist", "follows", "loyalty_cards", "provider_notices", "message_templates", "products"]:
     ok(f"anon no lee {t}", denied(q(f"select count(*) from public.{t}", role="anon")))
 ok("anon no lee las fotos del DNI (storage)", denied(q("select count(*) from storage.objects where bucket_id='dni'", role="anon")))

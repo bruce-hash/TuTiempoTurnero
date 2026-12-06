@@ -483,6 +483,27 @@ await one("select cancel_by_provider($1)", [b5[0]], owner);
 await refundsRun();
 ok("las devoluciones de esa cuenta usan la llave nueva", mp.devoluciones.at(-1)?.pago === "9006" && mp.devoluciones.at(-1)?.llave === A2.token);
 
+// ---------- Etapa 1: bitácora, aviso de cambio de cuenta y una cuenta en un solo negocio ----------
+{
+  const log = await q("select action, actor, detail from mp_account_log where provider_id = $1 order by id", [pid]);
+  const acts = log.map((l: any) => l.action).join(",");
+  ok("Etapa 1) bitácora: conectar, desconectar y cambiar de cuenta (sin llaves)", acts.startsWith("connect,") && acts.includes("disconnect")
+     && log.some((l: any) => l.action === "change" && l.detail?.mp_user_id === "1002" && l.detail?.before === "1001")
+     && log.filter((l: any) => l.action !== "disconnect").every((l: any) => l.actor === owner) && !JSON.stringify(log).includes("tok-"), acts);
+  const linked = Number(await one("select count(*) from provider_notices where provider_id = $1 and kind = 'mp_linked'", [pid]));
+  ok("Etapa 1) cada cambio de cuenta deja el aviso mp_linked y su email", linked === log.filter((l: any) => l.action === "change").length && linked > 0
+     && Number(await one("select count(*) from email_outbox where user_id = $1 and kind = 'mp_linked'", [owner])) === linked, String(linked));
+  const owner2 = crypto.randomUUID();
+  await q("insert into auth.users (id, email, raw_user_meta_data) values ($1, 'prov-uso@fn.test', '{\"full_name\":\"Prov Uso\"}')", [owner2]);
+  const pid2 = Number(await one("select register_provider('Prov Funciones Uso', 'Calle 3', array['b'], '2284 3', '30111556')", [], owner2));
+  mp.codigo("c-USO", "1001");
+  r = await oauth(owner2, "c-USO");
+  ok("Etapa 1) la cuenta de Mercado Pago que ya cobra en otro negocio no se conecta (y la app le dice por qué)",
+     r.headers.get("location") === `${SITE}/?mp_connected=0&mp_error=cuenta_en_uso`
+     && Number(await one("select count(*) from mp_accounts where provider_id = $1", [pid2])) === 0
+     && (await acc("1001")).status === "active", String(r.headers.get("location")));
+}
+
 // ---------- 10. D19: devolución que falla y se reintenta ----------
 const b6 = await book();
 mp.pago({ id: "9007", collector: "1001", status: "approved", amount: 6000, fee: 1000, ref: b6.join(",") });
@@ -597,6 +618,31 @@ mp.fallarRefrescoTras(async () => {
 const t3 = await utilMod.accountToken(dbfn, await utilMod.accountById(dbfn, Number(A.id)));
 const Ao = await acc("1001");
 ok("1·R) si la renovación falla pero otro ya renovó, usa la llave nueva y no marca error", t3 === "tok-de-otro" && Ao.status === "active" && !Ao.last_error);
+// R-T1: guardar la llave renovada se reintenta
+{
+  let n = 0;
+  const flojo = (fallas: number) => ({ rpc: () => Promise.resolve(++n <= fallas ? { error: { message: "caída" } } : { error: null }) });
+  n = 0; const ok2 = await utilMod.saveRefreshed(flojo(2) as never, { p_account: 1 }, [0, 0, 0]);
+  const n2 = n;
+  n = 0; const ok9 = await utilMod.saveRefreshed(flojo(9) as never, { p_account: 1 }, [0, 0, 0]);
+  ok("R-T1) guardar la llave renovada se reintenta: dos fallas y guarda; cuatro fallas y avisa", ok2 && n2 === 3 && !ok9 && n === 4);
+  // la base no guarda la llave nueva: la operación sigue con ella y el negocio queda avisado para reconectar
+  mp.codigo("c-A4", "1001");
+  await oauth(owner, "c-A4");
+  await q("update mp_accounts set expires_at = now() + interval '5 days', refreshing_until = null where id = $1", [A.id]);
+  const guardada = (await acc("1001")).token;
+  const sinGuardar = new Proxy(dbfn, { get(t, k) {
+    if (k === "rpc") return (name: string, args: unknown) => name === "mp_account_refreshed" ? Promise.resolve({ data: null, error: { message: "caída simulada" } }) : t.rpc(name, args as never);
+    const v = Reflect.get(t, k); return typeof v === "function" ? v.bind(t) : v;
+  } });
+  const t4 = await utilMod.accountToken(sinGuardar, await utilMod.accountById(dbfn, Number(A.id)));
+  const As = await acc("1001");
+  ok("R-T1) si no se puede guardar la llave renovada: se usa igual, la cuenta sigue cobrando con el error y llega el aviso",
+     !!t4 && t4 !== guardada && As.status === "active" && As.token === guardada && /guardar la llave renovada/.test(As.last_error)
+     && Number(await one("select count(*) from provider_notices where provider_id = $1 and kind = 'mp_reconnect' and ref like 'renovar-' || $2 || '-%'", [pid, A.id])) === 1
+     && Number(await one("select count(*) from mp_account_log where mp_account_id = $1 and action = 'save_failed'", [A.id])) === 1,
+     `${As.status} ${As.last_error}`);
+}
 mp.codigo("c-A3", "1001");
 await oauth(owner, "c-A3");   // vuelve a una llave que el Mercado Pago falso conoce
 await q("update mp_accounts set expires_at = now() + interval '5 days' where id = $1", [A.id]);

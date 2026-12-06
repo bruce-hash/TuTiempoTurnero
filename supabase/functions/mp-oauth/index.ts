@@ -5,7 +5,7 @@
 import { admin, caller, cors, encryptToken, env, json, MP_API, must } from "../_shared/util.ts";
 
 // vuelta al sitio: ?mp_connected=1, o 0 con el motivo (mp_error) para que la app le diga al prestador qué pasó
-// (cancelado, vencido, cuenta_tutiempo; el resto, "error": el detalle queda en el log)
+// (cancelado, vencido, cuenta_tutiempo, cuenta_en_uso; el resto, "error": el detalle queda en el log)
 const back = (site: string, motivo?: string) =>
   Response.redirect(`${site}/?mp_connected=${motivo ? `0&mp_error=${motivo}` : "1"}`, 302);
 const b64url = (a: Uint8Array) => btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
       // PKCE: verificador secreto que se guarda acá y desafío (SHA-256) que viaja a Mercado Pago
       const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
       const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-      must("guardar el state del OAuth", await db.from("mp_oauth_states").insert({ state, provider_id: p.id, code_verifier: verifier }));
+      must("guardar el state del OAuth", await db.from("mp_oauth_states").insert({ state, provider_id: p.id, code_verifier: verifier, created_by: user.id }));
       const u = new URL("https://auth.mercadopago.com/authorization");
       u.searchParams.set("client_id", env("MP_CLIENT_ID"));
       u.searchParams.set("response_type", "code");
@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
     const code = url.searchParams.get("code") ?? "";
     const state = url.searchParams.get("state") ?? "";
     const site = env("SITE_URL");
-    const st = must("leer el state del OAuth", await db.from("mp_oauth_states").select("provider_id, created_at, code_verifier").eq("state", state).maybeSingle());
+    const st = must("leer el state del OAuth", await db.from("mp_oauth_states").select("provider_id, created_at, code_verifier, created_by").eq("state", state).maybeSingle());
     must("borrar el state del OAuth", await db.from("mp_oauth_states").delete().eq("state", state));
     if (!st || !code || Date.now() - new Date(st.created_at).getTime() > 15 * 60 * 1000) {
       console.warn("mp-oauth: vuelta de MP rechazada", JSON.stringify({ motivo: !st ? "state_desconocido" : !code ? "sin_code" : "state_vencido" }));
@@ -75,7 +75,13 @@ Deno.serve(async (req) => {
       p_access: await encryptToken(tok.access_token, st.provider_id, mpUser, "access_token"),
       p_refresh: tok.refresh_token ? await encryptToken(tok.refresh_token, st.provider_id, mpUser, "refresh_token") : null,
       p_expires_in: Number(tok.expires_in) || 0,
+      p_actor: st.created_by ?? null,
     });
+    // la misma cuenta de Mercado Pago ya cobra en otro negocio (Etapa 1)
+    if (error && /account_in_use/.test(error.message ?? "")) {
+      console.warn("mp-oauth: cuenta en uso en otro negocio", JSON.stringify({ provider: st.provider_id }));
+      return back(site, "cuenta_en_uso");
+    }
     if (error) { console.error("mp_connect", error); return back(site, "error"); }
     return back(site);
   } catch (e) {
