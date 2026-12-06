@@ -734,6 +734,13 @@ async function turnoConMargen(p) {
   {
     const [sv] = await q("select s.id, s.provider_id from services s join providers p on p.id=s.provider_id where p.name like 'Sofía%' and s.active order by s.id limit 1");
     const hoyBA = (await q("select (now() at time zone 'America/Argentina/Buenos_Aires')::date::text d"))[0].d;
+    // desde acá las pruebas marcan y agendan turnos de hoy: si hoy Sofía no trabaja (domingo), la Agenda dice «Cerrado» y no
+    // hay turnos para tocar (falló en la prueba nocturna de los domingos). Se le abre hoy hasta el final de la prueba; las
+    // que buscan «un día que Sofía trabaja» lo leen de provider_hours, así que siguen de acuerdo
+    await q(`insert into provider_hours (provider_id, dow, shift, opens, closes)
+        select $1, extract(dow from (now() at time zone 'America/Argentina/Buenos_Aires'))::int, 1, '09:00', '13:00'
+         where not exists (select 1 from provider_hours where provider_id = $1 and dow = extract(dow from (now() at time zone 'America/Argentina/Buenos_Aires'))::int)
+        on conflict do nothing`, [sv.provider_id]);
     const [bd] = await q("insert into bookings (provider_id, service_id, client_name, service_name, source, status, starts_at, ends_at, price) values ($1,$2,'Diferencia','Corte','manual','confirmed',($3||' 07:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',($3||' 07:30')::timestamp at time zone 'America/Argentina/Buenos_Aires',5000) returning id", [sv.provider_id, sv.id, hoyBA]);
     await pg.reload(); await wait(1500);
     await pg.click("[data-btab=agenda]"); await wait(300);
