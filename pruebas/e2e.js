@@ -855,6 +855,36 @@ async function turnoConMargen(p) {
       ok("10/11: un turno de la app de un día que viene no ofrece «Asistió» y dice desde cuándo se marca", (await pg.locator(`[data-act=bDone][data-id="${a3.id}"]`).count()) === 0
          && /se marcan desde 12 horas antes del turno/.test(await pg.locator(".detail").innerText()));
     }
+    // 6/12 (D54): un turno pagado en un día que Sofía no trabaja (cambió los horarios después de que reservaron) no queda
+    // escondido detrás de «Cerrado»: la Agenda lo muestra marcado «Fuera de horario», con el aviso y la ficha
+    {
+      // el día de dentro de 2 días se cierra solo para esta prueba (se guardan sus horarios y se vuelven a poner al final),
+      // así no depende de qué día de la semana corra
+      const cerrado = (await q("select ((now() at time zone 'America/Argentina/Buenos_Aires')::date + 2)::text d"))[0].d;
+      const dowC = new Date(cerrado + "T12:00:00").getDay();
+      const horasC = await q("select shift, opens::text o, closes::text c from provider_hours where provider_id = $1 and dow = $2", [sv.provider_id, dowC]);
+      await q("delete from provider_hours where provider_id = $1 and dow = $2", [sv.provider_id, dowC]);
+      const [fh] = await q(`insert into bookings (provider_id, service_id, client_name, service_name, source, status, starts_at, ends_at, price, paid_mp, pay_method)
+        values ($1,$2,'Fuera Horario','Corte','app','confirmed',($3||' 10:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',($3||' 10:30')::timestamp at time zone 'America/Argentina/Buenos_Aires',10000,3000,'cash') returning id`,
+        [sv.provider_id, sv.id, cerrado]);
+      await pg.reload(); await wait(1500);
+      await pg.click("[data-btab=agenda]"); await wait(300);
+      await pg.evaluate((d) => { S.aday = d; S.sel = null; S.awk = null; render() }, cerrado); await wait(300);
+      const ev = pg.locator(`.ev[data-sel="${fh.id}"]`);
+      ok("D54: un turno pagado en un día que no trabaja se ve en la Agenda, marcado «Fuera de horario» (no solo «Cerrado»)",
+         (await ev.count()) === 1 && /Fuera de horario/.test(await ev.innerText()) && (await pg.locator(".ev.outh").count()) >= 1
+         && /Este día no trabajás, pero tenés (un turno|\d+ turnos)/.test(await pg.locator(".warnbox").first().innerText().catch(() => "")));
+      ok("D54: en la semana, ese día dice cuántos turnos tiene en vez de «Cerrado»",
+         /^\d+/.test(await pg.locator(`.wd[data-aday="${cerrado}"] small`).textContent().catch(() => "")) && !/Cerrado/.test(await pg.locator(`.wd[data-aday="${cerrado}"]`).innerText().catch(() => "")));
+      await pg.click(`.ev[data-sel="${fh.id}"]`); await pg.waitForSelector(".detail", { timeout: 8000 }).catch(() => {});
+      ok("D54: la ficha dice «Fuera de horario» y deja cancelarlo", /Fuera de horario/.test(await pg.locator(".detail").innerText().catch(() => ""))
+         && (await pg.locator(`.detail [data-act=bCancel][data-id="${fh.id}"]`).count()) === 1);
+      // se borra el turno y lo que dejó (el aviso «Nueva reserva» de la campanita y su email), para no tocar las pruebas de D25
+      await q("delete from provider_notices where kind = 'new_booking' and ref = $1", [String(fh.id)]);
+      await q("delete from push_outbox where booking_id = $1", [fh.id]).catch(() => {});
+      await q("delete from bookings where id = $1", [fh.id]);
+      for (const h of horasC) await q("insert into provider_hours (provider_id, dow, shift, opens, closes) values ($1,$2,$3,$4,$5)", [sv.provider_id, dowC, h.shift, h.o, h.c]);
+    }
     // C30 (V4 resto): antes de cerrar el día, lo pendiente: turnos de hoy sin marcar y cobros sin medio de pago (el
     // turno es a las 00:00 para que siempre haya empezado, corra a la hora que corra la prueba). Se cuentan los pendientes
     // que ya había (otro turno de hoy de esta prueba puede haber empezado). Sin esperas fijas: en el CI, la caja reabierta
