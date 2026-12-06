@@ -179,7 +179,8 @@ registerClick("reservarT", (ev, el, act) => {
     openAuth(el, { pending: { a: "reservar", pid: S.pid, svc: String(skey(svc)), day: S.slot.date, time: S.slot.time } });
   }
 });
-// anotarse para que le avisen si se libera un turno ese día (también lo usa la acción pendiente al ingresar)
+// anotarse en la lista de espera de ese día (también lo usa la acción pendiente al ingresar). AUD-DA-13: hoy nadie
+// recibe un aviso cuando se libera un turno, así que el texto no lo promete
 export function joinWaitlist(pid, day) {
   store.WAIT.push({
     pid,
@@ -187,7 +188,7 @@ export function joinWaitlist(pid, day) {
     user: S.user.email,
   });
   api.m.waitlist(pid, day);
-  toast("Listo. Si se libera un turno ese día, te avisamos con una notificación.");
+  toast("Listo, quedaste en la lista de espera de ese día. Si se libera un turno, aparece acá para reservarlo.");
 }
 registerClick("waitlist", (ev, el, act) => {
   if (isBusiness()) {
