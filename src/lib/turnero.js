@@ -255,13 +255,13 @@ export function seriesDates(date, weeks, count) {
   }
   return dates;
 }
-// Se liberó un horario: saca de la lista de espera a los de ese día y avisa.
+// Se liberó un horario: saca de la lista de espera a los de ese día (sin aviso a nadie, AUD-DA-13).
 export function freed(booking) {
   const waiting = store.WAIT.filter((entry) => entry.pid == booking.pid && entry.date === booking.date);
   if (waiting.length) {
     store.WAIT = store.WAIT.filter((entry) => entry.pid != booking.pid || entry.date !== booking.date);
     notif(
-      `<span class="mp" style="background:var(--ok)">${ic("campana")}</span><div><b>Se liberó un turno</b><br><span class="hint">${esc(pr(booking.pid).name)} · ${esc(dayLabel(booking.date))} ${booking.time}. Avisamos a quienes estaban en lista de espera.</span></div>`,
+      `<span class="mp" style="background:var(--ok)">${ic("campana")}</span><div><b>Se liberó un turno</b><br><span class="hint">${esc(pr(booking.pid).name)} · ${esc(dayLabel(booking.date))} ${booking.time}. El horario vuelve a estar disponible.</span></div>`,
     );
   }
   return waiting.length;

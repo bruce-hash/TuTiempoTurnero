@@ -176,6 +176,26 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("íconos: la interfaz no usa emojis (ic() de src/lib/iconos.js)", found.length === 0, found.slice(0, 8).join(" · "));
 }
 
+// AUD-DA-13 (D59): a la lista de espera no le llega ningún aviso cuando se libera un turno; ningún texto de la interfaz
+// lo promete (ni al cliente al anotarse, ni al profesional al cancelar)
+{
+  const PROMISE = /(te avisamos|avisame|avisarme|avisamos a)[^"`]*(libera|lista de espera)|(libera|lista de espera)[^"`]*(te avisamos|avisamos a)/i;
+  const found = [];
+  const scan = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (fs.statSync(full).isDirectory()) { if (name !== "demo") scan(full); }
+      else if (/\.js$/.test(name)) fs.readFileSync(full, "utf8").split("\n").forEach((line, i) => {
+        const code = line.trim().startsWith("//") ? "" : line.replace(/\/\/ .*$/, "");
+        if (PROMISE.test(code)) found.push(`${path.relative(ROOT, full)}:${i + 1}`);
+      });
+    }
+  };
+  scan(path.join(ROOT, "src"));
+  ok("lista de espera: ningún texto promete un aviso que no existe (D59)", found.length === 0, found.join(" · "));
+  ok("lista de espera: el detector reconoce el texto viejo", PROMISE.test("Listo. Si se libera un turno ese día, te avisamos con una notificación.") && PROMISE.test("Avisame si se libera un turno") && PROMISE.test("Avisamos a 2 personas en lista de espera."));
+}
+
 // 10/11 · los rubros vuelven a sus emojis de antes del #55 (lo demás sigue con ic())
 {
   const { CATS } = await import("../src/lib/rubros.js");

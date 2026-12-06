@@ -127,7 +127,7 @@ export function vPicker(prov) {
               ? `<p class="hh-leg"><span class="slot hh mini"><i>-${conf.happy.pct}%</i></span> Happy hour: ${conf.happy.pct}% menos en horarios tranquilos</p>`
               : "")
           : `<div class="pk-full"><div class="hero-ic">${ic("triste")}</div><b>No quedan turnos este día</b><p class="note">Te avisamos al instante si alguien cancela.</p>
-       <button class="btn ${onWaitlist ? "btn-ghost" : "btn-pri"} btn-block" data-act="waitlist" ${onWaitlist ? "disabled" : ""}>${onWaitlist ? "✓ Estás en la lista de espera" : `${ic("campana")} Avisame si se libera un turno`}</button>
+       <button class="btn ${onWaitlist ? "btn-ghost" : "btn-pri"} btn-block" data-act="waitlist" ${onWaitlist ? "disabled" : ""}>${onWaitlist ? "✓ Estás en la lista de espera" : `${ic("campana")} Anotarme en la lista de espera`}</button>
        ${firstFree ? `<button class="btn btn-ghost btn-block" style="margin-top:8px" data-quick="${firstFree.date}|${firstFree.time}">Ver el primer turno libre: ${esc(dayLabel(firstFree.date))} ${firstFree.time}</button>` : ""}</div>`
     }
    </div>

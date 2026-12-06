@@ -100,7 +100,7 @@ registerClick("bCancelNo", (ev, el, act) => {
   render();
 });
 // el prestador cancela un turno: al cliente se le devuelve todo (seña y comisión) y los sellos canjeados;
-// se avisa a la lista de espera
+// el horario vuelve a estar libre (a la lista de espera no le llega ningún aviso, AUD-DA-13)
 registerClick("bCancelYes", (ev, el, act) => {
   const booking = store.BOOK.find((item) => item.id === +el.dataset.id);
   booking.status = "cancelled";
@@ -120,7 +120,7 @@ registerClick("bCancelYes", (ev, el, act) => {
   S.bAsk = null;
   const notified = freed(booking);
   toast(
-    `Turno cancelado. ${booking.paid ? "Le devolvemos " + money(booking.refund) + " al cliente (todo lo que pagó). " : ""}${notified ? "Avisamos a " + notified + " persona" + (notified > 1 ? "s" : "") + " en lista de espera." : ""}`,
+    `Turno cancelado. ${booking.paid ? "Le devolvemos " + money(booking.refund) + " al cliente (todo lo que pagó). " : ""}${notified ? notified + " persona" + (notified > 1 ? "s estaban" : " estaba") + " en lista de espera para ese día." : ""}`,
   );
   render();
 });
