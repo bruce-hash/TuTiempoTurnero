@@ -99,13 +99,14 @@ await q("insert into provider_hours select $1, g, 1, '00:00', '23:59' from gener
 const sv = Number(await one("insert into services (provider_id, category_id, name, duration_min, price) values ($1, 'b', 'Corte', 30, 10000) returning id", [pid]));
 
 // Mercado Pago conectado con OAuth (mp-oauth real contra el Mercado Pago falso)
-mp.codigo("c-av", "1001");
-{
+async function conectarMp(code: string, mpUser: string) {
+  mp.codigo(code, mpUser);
   const r = await fn("mp-oauth", new Request("https://fn.test/functions/v1/mp-oauth", {
     method: "POST", headers: { Authorization: `Bearer ${await jwt({ sub: owner, role: "authenticated" })}`, Origin: SITE } }));
   const state = new URL((await body(r)).url).searchParams.get("state");
-  await fn("mp-oauth", new Request(`https://fn.test/functions/v1/mp-oauth?code=c-av&state=${state}`));
+  return fn("mp-oauth", new Request(`https://fn.test/functions/v1/mp-oauth?code=${code}&state=${state}`));
 }
+await conectarMp("c-av", "1001");
 const accId = Number(await one("select id from mp_accounts where provider_id = $1 and status = 'active'", [pid]));
 ok("preparación: el profesional conectó Mercado Pago", accId > 0);
 
@@ -231,13 +232,24 @@ await caso("cobros", "profesional", "Novedad de un cobro (devolución, contracar
   q("insert into provider_notices (provider_id, kind, ref, body) values ($1, 'mp_refunded', 'av-1', 'Se devolvió una seña')", [pid]),
   { dev: "celu-profesional", title: /^Novedad en tus cobros$/ }, null);
 
-await caso("mp_reconnect", "profesional", "Mercado Pago se desconectó (hay que volver a conectarlo)", () =>
-  q("insert into provider_notices (provider_id, kind, ref, body) values ($1, 'mp_reconnect', 'av-2', 'Volvé a conectar Mercado Pago')", [pid]),
-  { dev: "celu-profesional", title: /^Volvé a conectar Mercado Pago$/ }, null);
+// Etapa 1: conecta otra cuenta de Mercado Pago (mp-oauth real)
+await caso("cobros", "profesional", "Cambió la cuenta de Mercado Pago conectada (mp_connect, aviso mp_linked)", () => conectarMp("c-av2", "1002"),
+  { dev: "celu-profesional", title: /^Cambió tu cuenta de Mercado Pago$/, url: /\/panel\/perfil$/ },
+  { to: "prof@avisos.test", subject: /^Se conectó otra cuenta de Mercado Pago a tu negocio$/ });
 
-// «Avisarle» del admin solo va a quien no tiene Mercado Pago conectado: primero lo desconecta
+const accId2 = Number(await one("select id from mp_accounts where provider_id = $1 and status = 'active'", [pid]));
+await caso("mp_reconnect", "profesional", "La renovación de la llave falla y todavía cobra (mp_account_error, «renovar»)", () =>
+  q("select mp_account_error($1, 'No se pudo renovar la llave (500)', false)", [accId2], undefined, "service_role"),
+  { dev: "celu-profesional", title: /^Revisá tu conexión con Mercado Pago$/, url: /\/panel\/perfil$/ },
+  { to: "prof@avisos.test", subject: /^Revisá la conexión de tu cuenta de Mercado Pago$/ });
+
+await caso("mp_reconnect", "profesional", "La llave venció y no se pudo renovar: deja de cobrar (mp_account_error, «caída»)", () =>
+  q("select mp_account_error($1, 'No se pudo renovar la llave (400)', true)", [accId2], undefined, "service_role"),
+  { dev: "celu-profesional", title: /^Volvé a conectar Mercado Pago$/ },
+  { to: "prof@avisos.test", subject: /^Volvé a conectar tu cuenta de Mercado Pago$/ });
+
+// «Avisarle» del admin solo va a quien no tiene Mercado Pago conectado (la caída de arriba lo dejó sin cuenta activa)
 await caso("mp_reconnect", "profesional", "El admin le pide conectar Mercado Pago («Avisarle», admin_nudge_mp)", async () => {
-  await q("select mp_disconnect()", [], owner);
   await q("select admin_nudge_mp($1)", [pid], admin);
 }, { dev: "celu-profesional", title: /^Conectá Mercado Pago$/ }, null);
 
