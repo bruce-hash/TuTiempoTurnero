@@ -45,7 +45,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     del plazo del prestador con la misma cuenta entera que `charge_parts` en la base; la app solo la muestra.
   - V3 (D31): los horarios de un servicio se suceden cada "duración del servicio" desde la apertura y siguen donde termina
     un turno que corta la secuencia: `slotsFor` en `src/lib/turnero.js` y `slot_starts` en la base hacen la misma cuenta.
-    Sin descanso entre turnos (C39).
+    Sin descanso entre turnos (C39). AUD M-1: el aviso mínimo, igual que `book_slot` (comienzo >= ahora + `notice_min`, sea el
+    día que sea): `noticeOk` en `src/lib/aviso-minimo.js` (el profesional que agenda a mano sigue como antes).
   - V8 (C52): `src/lib/precios.js` vuelve a pedir los precios del prestador en el perfil y la confirmación (al volver a la
     pestaña, cada minuto y antes de cobrar): el cliente nunca ve un precio y paga otro.
   - V4: la Caja es "Caja del día" en Finanzas (C34; `src/views/prestador/caja.js` quedó con los formularios). Medios de

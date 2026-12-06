@@ -216,6 +216,33 @@ async function turnoConMargen(p) {
     }
     const cli31 = (await pv.evaluate(([pid, d]) => slotsFor(pid, d, 60, null, true).list.filter((x) => x.free).map((x) => x.time), [sid, d31])).filter((t) => t >= desde31);
     ok("D31: la app y la base calculan los mismos horarios (servicio de 60 min, el día del turno de Ana)", srv31.length > 0 && JSON.stringify(srv31) === JSON.stringify(cli31), JSON.stringify([srv31, cli31]));
+    // AUD M-1: el aviso mínimo, igual en la app y en la base, también para otro día. Un aviso que corta justo el primer
+    // horario del próximo día con horarios (30 min de margen para el reloj); antes la app solo lo aplicaba a hoy
+    {
+      const TZA = "America/Argentina/Buenos_Aires";
+      const n0 = (await q("select notice_min from provider_settings where provider_id = $1", [sid]))[0].notice_min;
+      const first = (await q(`select d, to_char(s, 'HH24:MI') t, floor(extract(epoch from s - (now() at time zone '${TZA}')) / 60)::int m
+                              from generate_series(1, 2) d, lateral slot_starts($1, (now() at time zone '${TZA}')::date + d, 60) s order by s limit 1`, [sid]))[0];
+      if (!first || first.m + 30 > 2880) {
+        ok("AUD M-1: el aviso mínimo de varios días, igual en la app y en la base", false, "sin horarios mañana ni pasado: " + JSON.stringify(first));
+      } else {
+        const notice = first.m + 30;
+        await db.query("update provider_settings set notice_min = $2 where provider_id = $1", [sid, notice]);
+        await pv.reload(); await pv.waitForSelector(".sgroup", { timeout: 8000 }).catch(() => {}); await pv.waitForTimeout(500);
+        const pairs = [];
+        for (let d = 0; d <= 3; d++) {
+          const day = (await q(`select to_char((now() at time zone '${TZA}')::date + $1::int, 'YYYY-MM-DD') d`, [d]))[0].d;
+          const srv = (await q(`select to_char(s, 'HH24:MI') t from slot_starts($1, $2::date, 60) s
+                                 where s >= (now() at time zone '${TZA}') + make_interval(mins => $3) order by s`, [sid, day, notice])).map((r) => r.t);
+          const cli = await pv.evaluate(([pid, dd]) => slotsFor(pid, dd, 60).list.filter((x) => x.free).map((x) => x.time), [sid, day]);
+          pairs.push([day, srv, cli]);
+        }
+        const cut = pairs[first.d][1];
+        ok("AUD M-1: con un aviso de " + notice + " min, la app ofrece lo mismo que la base acepta (hoy y los 3 días que siguen)",
+           pairs.every(([, srv, cli]) => JSON.stringify(srv) === JSON.stringify(cli)) && !cut.includes(first.t), JSON.stringify(pairs));
+        await db.query("update provider_settings set notice_min = $2 where provider_id = $1", [sid, n0]);
+      }
+    }
     await db.query("update services set price = 12000 where name = 'Esmaltado semipermanente'");
     await pv.close();
   }

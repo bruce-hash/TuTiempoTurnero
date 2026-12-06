@@ -256,5 +256,15 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("avisos bloqueados (Android y compu): el candado, sin lo del iPhone", /candado/.test(pushAllowWhere(ANDROID, "Linux", 5)) && /candado/.test(pushAllowWhere(PC, "Win32", 0)) && pushIosReinstall(ANDROID, "Linux", 5) === "" && pushIosReinstall(PC, "Win32", 0) === "");
 }
 
+{
+  // AUD M-1: el aviso mínimo con la misma cuenta que book_slot (t >= now() + notice_min), también para otros días
+  const { noticeOk } = await import("../src/lib/aviso-minimo.js");
+  const now = new Date("2026-10-21T15:00:30");
+  ok("aviso mínimo: hoy, 60 min (16:00 no llega por 30 s, 16:01 sí)", !noticeOk("2026-10-21", "16:00", 60, now) && noticeOk("2026-10-21", "16:01", 60, now));
+  ok("aviso mínimo: 24 h también corta mañana (15:00 no, 15:01 sí)", !noticeOk("2026-10-22", "15:00", 1440, now) && noticeOk("2026-10-22", "15:01", 1440, now));
+  ok("aviso mínimo: sin aviso, lo que ya empezó no; lo que viene sí", !noticeOk("2026-10-21", "15:00", 0, now) && noticeOk("2026-10-21", "15:01", 0, now) && noticeOk("2026-10-21", "15:01", null, now));
+  ok("aviso mínimo: el borde exacto cuenta (como t >= now() + aviso)", noticeOk("2026-10-21", "16:00", 60, new Date("2026-10-21T15:00:00")));
+}
+
 console.log(F ? `${F} FALLAS` : "TODO OK");
 process.exit(F ? 1 : 0);
