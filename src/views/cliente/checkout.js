@@ -5,6 +5,7 @@ import { dayLabel, toMin } from "../../lib/fechas.js";
 import { pr } from "../../lib/prestadores.js";
 import { RUBRO } from "../../lib/rubros.js";
 import { PREP, selAdds, selDur, selPrice } from "../../lib/servicios.js";
+import { intakeQuestions } from "../../lib/preguntas.js";
 import { cfg, happyAt, priceAt, seriesDates, slotsFor, uname } from "../../lib/turnero.js";
 import { S } from "../../state.js";
 import { myStamps, stampGoal } from "../../ui/sellos.js";
@@ -15,6 +16,25 @@ import { ic } from "../../ui/iconos.js";
 // confirmación y pago de la reserva: repetición (serie de 3 turnos más), forma de pago (Mercado Pago, efectivo
 // en el local para el resto, o premio de sellos) y el resumen. Los montos acá son para mostrar: el cobro real lo
 // calcula la base al crear la reserva.
+// E-19: las preguntas previas del rubro, todas opcionales; lo que se contesta lo ve el profesional en la ficha del turno
+function intakeBox(prov, cat) {
+  const qs = S.reprog ? [] : intakeQuestions(cat);
+  if (!qs.length) {
+    return "";
+  }
+  const answers = S.intake || {};
+  return `<div class="panel intake"><p class="lbl">Antes del turno <span class="hint">(opcional)</span></p>
+   <p class="note" style="text-align:left;margin:0 0 6px">Lo que contestes lo ve ${esc(prov.name)} en su agenda.</p>
+   ${qs
+     .map(([key, label, opts]) =>
+       opts === "text"
+         ? `<div class="f"><label for="iq_${key}">${esc(label)}</label><input id="iq_${key}" data-iq="${key}" maxlength="200" autocomplete="off" value="${esc(answers[key] || "")}"></div>`
+         : `<div class="f"><p class="iql" id="iql_${key}">${esc(label)}</p><div class="seg3" role="group" aria-labelledby="iql_${key}">${opts
+             .map((opt) => `<button type="button" data-iqk="${key}" data-iqv="${esc(opt)}" aria-pressed="${answers[key] === opt}">${esc(opt)}</button>`)
+             .join("")}</div></div>`,
+     )
+     .join("")}</div>`;
+}
 export function vCheckoutTurno() {
   const prov = pr(S.pid);
   const svc = prov && prov.svcs[S.svc];
@@ -134,6 +154,7 @@ export function vCheckoutTurno() {
    <div class="panel turnocard"><div class="tdate"><span>${esc(dayLabel(S.slot.date, true))}</span><b>${S.slot.time}</b></div>
     <div><b>${esc(svc[0])}</b>${adds.length ? `<div class="hint">+ ${adds.map((addon) => esc(addon[0])).join(" · ")}</div>` : ""}<div class="hint">${dur} min · ${esc(prov.name)}</div><div class="hint">${ic("ubicacion")} ${esc(prov.addr)}</div></div></div>
    ${PREP(prov, svc) ? `<div class="panel prepbox"><b>Antes de venir</b><p>${esc(PREP(prov, svc))}</p></div>` : ""}
+   ${intakeBox(prov, cat)}
    ${
      S.payM === "reward"
        ? ""

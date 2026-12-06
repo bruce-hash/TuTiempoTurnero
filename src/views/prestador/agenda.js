@@ -15,6 +15,7 @@ import { restEditor, restSummary } from "./resto.js";
 import { cajaClosed, doneActions } from "./deshacer.js";
 import { dayState } from "./finanzas.js";
 import { ic } from "../../ui/iconos.js";
+import { intakeAlerts, intakeRows } from "../../lib/preguntas.js";
 import { followersBlockedNote, provActive } from "../../lib/alta.js";
 
 // V4b · "Cargar diferencia": al marcar "Asistió", cómo te pagó el resto (uno o dos medios). Si ya lo anotaste, el resumen
@@ -222,6 +223,15 @@ ${outHtml}
   // C21 (V3): "Cargar servicio sin turno" salió de la Agenda: queda en Finanzas → Caja del día
 }
 // detalle de lo elegido en la agenda: cliente, historial, montos y acciones
+// E-19: las respuestas del cliente a las preguntas previas del rubro, con los avisos que corresponden
+function intakeDetail(item) {
+  const rows = item.type === "block" || item.type === "walk" ? [] : intakeRows(item.cat, item.intake);
+  if (!rows.length) {
+    return "";
+  }
+  const alerts = intakeAlerts(item.cat, item.intake);
+  return `<div class="iqbox"><p class="lbl" style="margin:10px 0 0">Respuestas del cliente</p><dl class="kv iqkv">${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>${alerts.map((alert) => `<p class="alert" style="margin-top:8px">${ic("aviso")} ${esc(alert)}</p>`).join("")}</div>`;
+}
 function detailCard(item) {
   const isBooking = typeof item.id == "number";
   const stats = item.cliente ? cli(item.cliente) : null;
@@ -235,6 +245,7 @@ function detailCard(item) {
           : `${ic("celu")} Reservó por TuTiempo`;
   return `<div class="panel detail"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><div><b style="font-size:17px">${esc(item.time)} · ${esc(item.cliente || "Horario bloqueado")}</b><div class="hint">${isDayBlock(item) ? `${ic("descanso")} ${esc(item.svc.replace(/^🏖️\s*/, ""))}` : esc(item.svc || "")}${(item.addons || []).length ? " + " + (item.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""}</div></div><button class="xbtn" data-act="selClose" aria-label="Cerrar">✕</button></div>
    <div class="chips" style="justify-content:flex-start;margin-top:8px"><span class="chip gray">${origin}</span>${outOfHours(item) ? `<span class="chip warnc">${ic("horarios")} Fuera de horario</span>` : ""}${item.cliente && item.type !== "block" && item.type !== "walk" ? relBadge(item.cliente) : ""}${item.type === "local" && item.status === "confirmed" ? '<span class="chip ok">✓ Confirmado</span>' : ""}${item.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : item.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio de sellos (gratis)</span>` : ""}${item.late ? `<span class="chip">${ic("horarios")} Llega ${item.late} min tarde</span>` : ""}${item.disc ? `<span class="chip ok">Happy hour −${item.disc}%</span>` : ""}</div>
+   ${intakeDetail(item)}
    ${stats && item.type !== "block" && item.type !== "walk" ? `<p class="note" style="text-align:left;margin:8px 0 0">Historial: ${stats.v} turno${stats.v === 1 ? "" : "s"} · ${stats.n} falta${stats.n === 1 ? "" : "s"}</p>` : ""}
    ${item.cliente && store.CLIENTS[item.cliente] && item.type !== "block" && item.type !== "walk" ? `<button class="lnk" style="font-size:13px;margin-top:6px" data-cli="${esc(item.cliente)}">Ver cliente →</button>` : ""}
    ${item.price ? `<div class="sum" style="margin-top:10px"><div><span>Precio</span><span>${money(item.price)}</span></div><div><span>Seña pagada (Mercado Pago)</span><span>${money(item.paid || 0)}</span></div>${item.price > (item.paid || 0) ? `<div class="tot"><span>A cobrar en el local${item.pay === "cash" ? " (efectivo)" : item.src === "app" ? " (Mercado Pago)" : ""}</span><span>${money(item.price - (item.paid || 0))}</span></div>` : ""}</div>` : ""}
