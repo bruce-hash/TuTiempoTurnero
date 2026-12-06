@@ -2083,7 +2083,8 @@ async function turnoConMargen(p) {
     await db.query("update auth.users set encrypted_password = 'cliente12345', email_confirmed_at = coalesce(email_confirmed_at, now()) where email = 'ana@test.ar'");
     const anaId = (await q("select id from auth.users where email = 'ana@test.ar'"))[0].id;
     const login = async (page, email, pass) => {
-      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e");
+      // el arranque vuelve a dibujar al llegar datos (requireDni, refreshPush) y vacía el formulario: se escribe con la red quieta
+      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e"); await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
       await page.fill("#ai_e", email); await page.fill("#ai_p", pass); await page.click("#fLogin button[type=submit]"); await page.waitForTimeout(1500);
     };
     const ctxS = await b.newContext({ viewport: { width: 400, height: 900 } }); const ps = await ctxS.newPage(); ps.on("pageerror", (e) => errs.push(e.message));
@@ -2264,7 +2265,8 @@ async function turnoConMargen(p) {
     await db.query("insert into follows (user_id, provider_id) values ($1, $2) on conflict do nothing", [anaId, sofi.id]);
     const anaName = (await q("select name from provider_clients where provider_id = $1 and user_id = $2", [sofi.id, anaId]))[0].name;
     const login = async (page, email, pass) => {
-      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e");
+      // el arranque vuelve a dibujar al llegar datos (requireDni, refreshPush) y vacía el formulario: se escribe con la red quieta
+      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e"); await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
       await page.fill("#ai_e", email); await page.fill("#ai_p", pass); await page.click("#fLogin button[type=submit]");
       await page.waitForFunction(() => !!S.user, null, { timeout: 10000 }).catch(() => {}); await page.waitForTimeout(800);
     };
@@ -2296,7 +2298,7 @@ async function turnoConMargen(p) {
     ok("D45: Bloqueados la muestra con «Desde el …» y «Desbloquear» (con su dirección)", new RegExp(anaName.replace(".", "\\.")).test(await ps.locator(".blist").innerText().catch(() => ""))
        && /Desde el \d{1,2}\/\d{1,2}/.test(await ps.locator(".blist").innerText()) && new URL(ps.url()).searchParams.get("ver") === "bloqueados");
     await ps.goto(BASE + "/panel/clientes?ver=seguidores"); await ps.waitForSelector(".ctabs"); await ps.waitForTimeout(500);
-    ok("D45: …sale de Seguidores y el link también está ahí", !/Ana/.test(await ps.locator(".folist").innerText().catch(() => ""))
+    ok("D45: …sale de Seguidores y el link también está ahí", ((await ps.locator(".folist").count()) === 0 || !/Ana/.test(await ps.locator(".folist").innerText()))
        && /Bloqueados · 1/.test(await ps.locator(".blk-link").innerText().catch(() => "")));
     // lo que ve Ana (sin decirle que la bloquearon)
     await login(pa, "ana@test.ar", "cliente12345");
