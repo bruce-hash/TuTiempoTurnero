@@ -1042,20 +1042,21 @@ de D52. Cada punto dice qué quedó decidido y qué sigue abierto; las recomenda
      principal). ¿Sigue así con D49 (sus turnos cobran en la principal) o se ofrece solo con su cuenta?;
    - secundaria **conectada pero sin confirmar, vencida o revocada:** (a) con esa persona no se cobra seña online
      (`provider_mp_not_connected`; en el turnero, como hoy un negocio sin MP); (b) cobra la principal.
-   - Recomendación del 29/11/2026, que sigue en pie para el segundo caso: **(a)**, que la plata no caiga en otra persona sin
-     decisión. Para el primero no se propone regla: lo decide el cliente.
+   - Recomendación del 29/11/2026 para el segundo caso: (a), que la plata no caiga en otra persona sin decisión.
+   - **Decidido (6/12, D57, pendiente de confirmar con el cliente):** en los dos casos sus señas se cobran en la
+     **cuenta de la principal**, con **aviso a la principal**. El turno se puede reservar igual.
 3. **¿La misma cuenta de MP en dos negocios?** (a) no, solo para conexiones nuevas; (b) sí, con R-W1 arreglado.
    **Recomendación: (a)**, y arreglar R-W1 igual por los casos que ya existan. (No cambia con D49.)
 4. **A qué cuenta va la seña** (F2-4).
    - **Decidida (D49):** la regla de la sección [Elección del cliente](#elección-del-cliente-4122026-d49), implementada
      en `charge_account_for` (§2.2). *(Recomendación anterior, reemplazada: prioridad empleado > servicio > principal. Ya
      no hay asignación por servicio.)*
-   - **Sigue abierta (pendiente de confirmar con el cliente):** con varias secundarias libres y la principal bloqueada,
-     «la que menos turnos tenga ese día». A confirmar también: si es «turnos» o «minutos» (F1-DA-4 recomienda «menos
-     minutos tomados ese día») y el desempate (propuesta: `sort` y después `id`). Para que plata y turno coincidan, el
-     criterio tiene que ser el mismo que el de «Cualquiera».
-   - **Sigue abierta (F1-DA-4, observación de D49):** a quién da el turno «Cualquiera». Recomendación de D49: primero a la
-     principal cuando está libre.
+   - **Decidido (6/12, D55):** con varias secundarias libres y la principal bloqueada, la de **menos minutos ocupados**
+     ese día; si empatan, un orden fijo (propuesta: `sort` y después `id`). Es el mismo criterio que «Cualquiera».
+   - **Decidido (6/12, D55):** «Cualquiera» le da el turno al que tiene menos minutos ocupados ese día. **A confirmar:**
+     con la principal libre, D49 manda la seña a la principal; si el turno le toca a otro, plata y turno no coinciden.
+   - **Decidido (6/12, D56):** «Cualquiera» en un servicio que la principal no hace → entre los que lo hacen, y la seña
+     va a la cuenta del que atiende.
    - **A confirmar (interpretación de este documento):** «Andrea libre» = la principal puede tomar ese horario (sin turno,
      sin bloqueo, en su horario y su secuencia D31); un turno ocupado cuenta igual que un bloqueo. Y si la titular no hace
      ese servicio, o «no atiende» (F1-DA-18): ¿cuenta como no libre (la seña va a una secundaria) o la principal cobra
