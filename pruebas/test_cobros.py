@@ -845,14 +845,14 @@ r31 = book(sv, at(28, 10), cli)[0][0]; b31 = r31["booking_ids"][0]
 pay([b31], "P-D30-MAL", 6337, 1000, pid, acc1, {"id": "P-D30-MAL", "status": "approved",
     "fee_details": [{"type": "mercadopago_fee", "amount": 400}, {"type": "application_fee", "amount": 1000}]})
 pm31 = q("select outcome, review_reasons, mp_cost, mp_cost_expected from payments where mp_payment_id = 'P-D30-MAL'")[0]
-ok("D30: Mercado Pago cobró un % que no es el de ningún plazo (6,31%): el turno se confirma y el pago queda para revisar, con los dos números",
-   bk(b31)[0] == "confirmed" and pm31 == ("review", ["mp_cost_mismatch"], 400, 336)
+ok("D48 (4/12): Mercado Pago cobró un % que no es el de ningún plazo (6,31%): el turno y el pago se confirman (ya no va a revisar) y se guardan los dos números",
+   bk(b31)[0] == "confirmed" and pm31 == ("confirmed", [], 400, 336)
    and one("select payout_term from provider_settings where provider_id = %s", (pid,)) == "d10")
 nt = one("select body from provider_notices where provider_id = %s and kind = 'mp_cost' and ref = 'costo-P-D30-MAL'", (pid,))
 ok("D30: el prestador recibe el aviso con los dos números", nt is not None and "6,31% ($400)" in nt and "5,31% ($336)" in nt)
 ok("v2: el aviso ya no manda a «tu perfil (Cobros)»: «Si tu cuenta tiene otras tasas, avisanos.»",
    nt.endswith("en el pago n° P-D30-MAL. Si tu cuenta tiene otras tasas, avisanos.") and "Cobros" not in nt)
-ok("D30: el admin ve los dos números en Para revisar", any(x["mp_payment_id"] == "P-D30-MAL" and x["mp_cost"] == 400 and x["mp_cost_expected"] == 336
+ok("D48 (4/12): ese pago ya no aparece en Para revisar del admin", not any(x["mp_payment_id"] == "P-D30-MAL"
    for x in one("select admin_review()", uid=adm)["payments"]))
 r32 = book(sv, at(28, 11), cli)[0][0]; b32 = r32["booking_ids"][0]
 pay([b32], "P-D30-MARGEN", 6337, 1000, pid, acc1, {"id": "P-D30-MARGEN", "status": "approved",
@@ -917,8 +917,8 @@ ok("4/11: si la comisión es la del plazo elegido (con el IVA incluido): sin rev
 r42 = book(sv, at(29, 11), cli)[0][0]; b42 = r42["booking_ids"][0]
 pay([b42], "P-AUTO-RARO", 6495, 1000, pid, acc1, {"id": "P-AUTO-RARO", "status": "approved",
     "fee_details": [{"type": "mercadopago_fee", "amount": 200}, {"type": "application_fee", "amount": 1000}]})
-ok("D30: una comisión que no es la de ningún plazo va a Para revisar (como antes) y el plazo no cambia",
-   q("select outcome, review_reasons from payments where mp_payment_id = 'P-AUTO-RARO'")[0] == ("review", ["mp_cost_mismatch"])
+ok("D48 (4/12): una comisión que no es la de ningún plazo ya no va a Para revisar y el plazo no cambia",
+   q("select outcome, review_reasons, mp_cost from payments where mp_payment_id = 'P-AUTO-RARO'")[0] == ("confirmed", [], 200)
    and one("select payout_term from provider_settings where provider_id = %s", (pid,)) == "instant" and bk(b42)[0] == "confirmed")
 ok("4/11: el profesional elige su plazo en Horarios (y la seña sigue en 30%)", not err(q("update provider_settings set payout_term = 'd35' where provider_id = %s", (pid,), uid=owner))
    and q("select payout_term, deposit_pct from provider_settings where provider_id = %s", (pid,))[0] == ("d35", 30))
@@ -961,9 +961,20 @@ todo = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "supa
 # v2: un aviso de D30 con el texto viejo (de antes de la migración) se reescribe al correrla
 q("""insert into provider_notices (provider_id, kind, ref, body) values (%s, 'mp_cost', 'costo-VIEJO',
      'Mercado Pago te cobró 6,31%% ($400) en vez de 5,31%% ($336) en el pago n° VIEJO: revisá que el plazo de acreditación de tu perfil (Cobros) sea el mismo que el de tu cuenta de Mercado Pago.')""", (pid,))
+# D48 (4/12): pagos que quedaron para revisar por el costo de Mercado Pago antes de la migración (uno solo por eso y
+# uno que además pagó de más)
+q("""insert into payments (mp_payment_id, provider_id, amount, outcome, review_reasons, mp_cost, mp_cost_expected) values
+     ('D48-SOLO', %s, 6337, 'review', array['mp_cost_mismatch'], 400, 336),
+     ('D48-Y-OTRO', %s, 6400, 'review', array['mp_cost_mismatch','amount_over'], 400, 336)""", (pid, pid))
 for vez in (1, 2):
     with conn.cursor() as c:
         c.execute(todo)
+ok("D48 (4/12): al correr la migración, el que estaba para revisar solo por el costo de Mercado Pago queda resuelto (con el motivo) y conserva los números",
+   q("select review_resolved_at is not null, review_resolved_by, review_note like 'D48 %%', mp_cost, mp_cost_expected from payments where mp_payment_id = 'D48-SOLO'")[0]
+   == (True, None, True, 400, 336))
+ok("D48 (4/12): …el que además tiene otro motivo sigue para revisar (por ese otro)",
+   q("select outcome, review_resolved_at from payments where mp_payment_id = 'D48-Y-OTRO'")[0] == ("review", None)
+   and [x["mp_payment_id"] for x in one("select admin_review()", uid=adm)["payments"] if x["mp_payment_id"].startswith("D48-")] == ["D48-Y-OTRO"])
 ok("TODO_EN_UNO.sql se puede volver a correr 2 veces sobre esta base", one("select to_regclass('public.provider_secrets')") is None)
 ok("D30: volver a correr la migración no cambia las comisiones cargadas ni el plazo del prestador",
    one("select row(deposit_commission_pct, mp_pct_d10)::text from app_settings") == "(10.00,5.31)"

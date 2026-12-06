@@ -734,6 +734,13 @@ async function turnoConMargen(p) {
   {
     const [sv] = await q("select s.id, s.provider_id from services s join providers p on p.id=s.provider_id where p.name like 'Sofía%' and s.active order by s.id limit 1");
     const hoyBA = (await q("select (now() at time zone 'America/Argentina/Buenos_Aires')::date::text d"))[0].d;
+    // desde acá las pruebas marcan y agendan turnos de hoy: si hoy Sofía no trabaja (domingo), la Agenda dice «Cerrado» y no
+    // hay turnos para tocar (falló en la prueba nocturna de los domingos). Se le abre hoy hasta el final de la prueba; las
+    // que buscan «un día que Sofía trabaja» lo leen de provider_hours, así que siguen de acuerdo
+    await q(`insert into provider_hours (provider_id, dow, shift, opens, closes)
+        select $1, extract(dow from (now() at time zone 'America/Argentina/Buenos_Aires'))::int, 1, '09:00', '13:00'
+         where not exists (select 1 from provider_hours where provider_id = $1 and dow = extract(dow from (now() at time zone 'America/Argentina/Buenos_Aires'))::int)
+        on conflict do nothing`, [sv.provider_id]);
     const [bd] = await q("insert into bookings (provider_id, service_id, client_name, service_name, source, status, starts_at, ends_at, price) values ($1,$2,'Diferencia','Corte','manual','confirmed',($3||' 07:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',($3||' 07:30')::timestamp at time zone 'America/Argentina/Buenos_Aires',5000) returning id", [sv.provider_id, sv.id, hoyBA]);
     await pg.reload(); await wait(1500);
     await pg.click("[data-btab=agenda]"); await wait(300);
@@ -805,7 +812,13 @@ async function turnoConMargen(p) {
         values ($1,$2,$3,$4,'Corte','app','confirmed',($5||' '||$6)::timestamp at time zone 'America/Argentina/Buenos_Aires',($5||' '||$6)::timestamp at time zone 'America/Argentina/Buenos_Aires' + interval '20 minutes',10000,3000,'cash') returning id`,
         [sv.provider_id, sv.id, cli7.id, name, day, hhmm]))[0];
       const a1 = await appT("App Un Medio", "06:00"), a2 = await appT("App Dos Medios", "06:20");
-      const manana = (await q("select ((now() at time zone 'America/Argentina/Buenos_Aires')::date + 1)::text d"))[0].d;
+      // el próximo día que Sofía trabaja (mañana, salvo que caiga en un día cerrado: los sábados, «mañana» es domingo y la
+      // Agenda dice «Cerrado» sin la ficha del turno)
+      const manana = (await q(`select to_char(g::date, 'YYYY-MM-DD') d from generate_series((now() at time zone 'America/Argentina/Buenos_Aires')::date + 1,
+          (now() at time zone 'America/Argentina/Buenos_Aires')::date + 14, interval '1 day') g
+         where exists (select 1 from provider_hours ph where ph.provider_id = $1 and ph.dow = extract(dow from g)::int)
+           and not exists (select 1 from holidays h where h.day = g::date)
+         order by g limit 1`, [sv.provider_id]))[0].d;
       const a3 = await appT("App Mañana", "23:40", manana);
       // lo que Finanzas cuenta de turnos de la app hoy (provider_finance, como la ve Sofía)
       const finApp = async () => {
@@ -839,7 +852,7 @@ async function turnoConMargen(p) {
          && f2.some((t) => /Efectivo.*\$4\.000/.test(t)) && f2.some((t) => /Transferencia.*\$3\.000/.test(t)), JSON.stringify([f1, f2]).slice(0, 400));
       await pg.click("[data-btab=agenda]"); await wait(300);
       await abrir(a3, manana);
-      ok("10/11: un turno de la app de mañana no ofrece «Asistió» y dice desde cuándo se marca", (await pg.locator(`[data-act=bDone][data-id="${a3.id}"]`).count()) === 0
+      ok("10/11: un turno de la app de un día que viene no ofrece «Asistió» y dice desde cuándo se marca", (await pg.locator(`[data-act=bDone][data-id="${a3.id}"]`).count()) === 0
          && /se marcan desde 12 horas antes del turno/.test(await pg.locator(".detail").innerText()));
     }
     // C30 (V4 resto): antes de cerrar el día, lo pendiente: turnos de hoy sin marcar y cobros sin medio de pago (el
