@@ -17,7 +17,10 @@ import { levantar } from "./entorno_e2e.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REF = "1368349";
-const AHORA = new Date(process.env.TT_AHORA || "2026-10-21T15:00:00-03:00");
+// AUD M-1 (6/12, cambio a propósito): el aviso mínimo se cuenta como en la base (src/lib/aviso-minimo.js): un turno que
+// empieza justo cuando termina el aviso ya se puede reservar (antes no). Con el reloj clavado en el minuto exacto las dos
+// versiones difieren solo en ese turno; 30 s después ninguna lo ofrece y el resto se compara igual.
+const AHORA = new Date(process.env.TT_AHORA || "2026-10-21T15:00:30-03:00");
 const SALIDA = path.join(ROOT, ".build", "comparar");
 let fallas = 0;
 const linea = (ok, msg) => { if (!ok) fallas++; console.log((ok ? "OK   " : "FAIL ") + msg); };
