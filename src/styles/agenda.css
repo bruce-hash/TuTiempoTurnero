@@ -104,3 +104,8 @@
 .ev-t .ic{width:12px;height:12px;flex:none}
 .ev.app .ev-s{color:inherit;opacity:.78}.ev.app .ev-ic{color:inherit}
 .ev.man .ev-t .ic{color:var(--muted)}.ev.walk .ev-t .ic{color:var(--ok)}
+/* 6/12 (D54): turno fuera de horario (o en un día que no trabajás): borde punteado del color de aviso y la marca en el turno */
+.ev.outh{border-style:dashed;border-color:var(--warn)}
+.ev-out{margin-left:6px;font-size:10px;font-weight:700;color:var(--warn);background:var(--warn-soft);border-radius:5px;padding:0 4px;vertical-align:1px}
+.ev.app .ev-out{color:var(--warn);background:var(--card)}
+.wd.closed.outh{opacity:1}.wd.closed.outh small{color:var(--warn)}
