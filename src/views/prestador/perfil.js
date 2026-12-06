@@ -1,6 +1,7 @@
 import { LIVE } from "../../config.js";
 import { PESOS_ERR, parsePesos, parseWhole, pctTxt } from "../../lib/dinero.js";
 import { $, esc } from "../../lib/dom.js";
+import { dmyIso } from "../../lib/fechas.js";
 import { ME } from "../../lib/prestadores.js";
 import { CATS, catInfo } from "../../lib/rubros.js";
 import { svcMeta } from "../../lib/servicios.js";
@@ -151,6 +152,9 @@ const MP_BACK = {
   vencido: "No se conectó: pasaron más de 15 minutos desde que tocaste Conectar. Probá de nuevo.",
   cuenta_tutiempo:
     "No se conectó: esa cuenta de Mercado Pago es la de TuTiempo. Ingresá en Mercado Pago con la cuenta de tu negocio y volvé a conectar.",
+  // Etapa 1 (D60): una cuenta de Mercado Pago cobra en un solo negocio
+  cuenta_en_uso:
+    "No se conectó: esa cuenta de Mercado Pago ya cobra las señas de otro negocio en TuTiempo. Ingresá en Mercado Pago con la cuenta de este negocio y volvé a conectar; si es un error, escribinos a contacto@tutiempo.com.ar.",
   error:
     "No pudimos conectar tu cuenta de Mercado Pago. Probá de nuevo en unos minutos; si sigue pasando, escribinos a contacto@tutiempo.com.ar.",
 };
@@ -158,6 +162,18 @@ const mpBackNote = () =>
   S.mpBack && S.mpBack !== "ok" && S.mp !== "ok"
     ? `<p class="note mp-back" role="alert">${ic("aviso")} ${MP_BACK[S.mpBack] || MP_BACK.error}</p>`
     : "";
+// Etapa 1 (D60): la renovación de la llave falla (todavía cobra) o la conexión se cortó
+export function mpHealthNote(st) {
+  if (st.error) {
+    const until = st.expiring_at ? ` Sirve hasta el ${dmyIso(st.expiring_at)}: volvé` : " Volvé";
+    return `<p class="note mp-health" role="alert" style="text-align:left;margin:8px 0 0">${ic("aviso")} No pudimos renovar la conexión con tu cuenta de Mercado Pago.${until} a conectarla para no dejar de cobrar señas.</p>
+     <button class="btn btn-pri btn-block" style="margin-top:8px;background:#009ee3" data-act="mpConnect">Volver a conectar Mercado Pago</button>`;
+  }
+  if (st.lost || st.expired) {
+    return `<p class="note mp-health" style="text-align:left;margin:8px 0 0">Se cortó la conexión con tu cuenta de Mercado Pago: volvé a conectarla.</p>`;
+  }
+  return "";
+}
 
 // v2: de dónde sale el plazo de acreditación (lo mismo en el paso "Seña y cobro" del alta y en Perfil → Cobros)
 export const mpTermNote = (style = "") =>
@@ -171,7 +187,7 @@ export function vBPerfil(prov) {
    ${
      mp === "ok"
        ? `<div class="paym" style="border-color:var(--ok);background:var(--ok-soft)"><span class="mp">MP</span><span>Mercado Pago conectado<br><small class="hint">${LIVE ? (st.account ? `Cuenta n° ${esc(st.account)} · ` : "") : "filo.barber.mp · "}Las señas se acreditan en tu cuenta al reservar.</small></span></div>
-     ${
+     ${mpHealthNote(st)}${
        S.mpAsk
          ? `<div class="mpask" role="alertdialog" aria-label="Desconectar Mercado Pago"><b>¿Desconectar Mercado Pago?</b>
      <p class="note" style="text-align:left;margin:6px 0 0">• No vas a poder recibir reservas nuevas con seña hasta que lo vuelvas a conectar.<br>• Tus turnos ya confirmados siguen en pie.<br>• Si hay que devolver la seña de alguno, se devuelve desde esta cuenta.</p>${mpPaidNote(st, false)}
@@ -184,7 +200,7 @@ export function vBPerfil(prov) {
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn btn-ghost" data-act="mpCancel">Cancelar</button><button class="btn btn-pri" style="background:#009ee3" data-act="mpOk">Autorizar</button></div>
      <p class="note" style="margin-top:8px">Simulación de la pantalla de Mercado Pago.</p></div>`
          : `<div class="paym" style="border-color:var(--warn);background:var(--warn-soft)"><span class="mp">MP</span><span>Mercado Pago sin conectar<br><small class="hint">${LIVE ? "Hoy no podés cobrar señas: nadie puede reservarte online hasta que lo conectes." : "Sin esto tus clientes no pueden pagar la seña al reservar."}</small></span></div>
-     ${mpBackNote()}${st.expired ? '<p class="note" style="text-align:left;margin:8px 0 0">Venció la conexión con tu cuenta de Mercado Pago: volvé a conectarla.</p>' : ""}${mpPaidNote(st, true)}
+     ${mpBackNote()}${mpHealthNote({ lost: st.lost, expired: st.expired })}${mpPaidNote(st, true)}
      <button class="btn btn-pri btn-block" style="margin-top:10px;background:#009ee3" data-act="mpConnect">Conectar Mercado Pago</button>`
    }
    <div style="margin-top:14px">${termPicker(cfg(ME()).term, "pterm")}</div>
