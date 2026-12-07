@@ -1087,5 +1087,25 @@ ok("la bitácora no la lee nadie de la app ni se llama mp_connection_ok", err(q(
 ok("mp_connect y mp_account_error siguen solo para el servidor", err(q("select mp_connect(%s, '1', 'a', 'b', 1, null)", (pid_x,), uid=otro))
    and err(q("select mp_account_error(1, 'x', false, false)", uid=adm)))
 
+# ---------- F1 · R0: un solo núcleo de reserva y de cancelación del cliente, sin cambio de comportamiento ----------
+nfun = lambda name: one("select count(*) from pg_proc where proname = %s and pronamespace = 'public'::regnamespace", (name,))
+ok("R0: una sola versión de book_slot, book_slot_core, cancel_by_client y cancel_client_core",
+   [nfun(n) for n in ("book_slot", "book_slot_core", "cancel_by_client", "cancel_client_core")] == [1, 1, 1, 1])
+ok("R0: book_slot conserva su firma de 7 parámetros y el núcleo tiene la firma completa (13)",
+   one("select pronargs from pg_proc where proname = 'book_slot'") == 7 and one("select pronargs from pg_proc where proname = 'book_slot_core'") == 13)
+ok("R0: nadie de afuera ejecuta los núcleos (ni anon, ni authenticated, ni service_role)",
+   not any(one(f"select has_function_privilege(%s, '{fn}', 'execute')", (r,))
+           for r in ("anon", "authenticated", "service_role")
+           for fn in ("public.book_slot_core(uuid,bigint,text,text,boolean,bigint,timestamptz,int,int,text,bigint[],jsonb,bigint)",
+                      "public.cancel_client_core(public.bookings)")))
+ok("R0: el cliente llama book_slot y cancel_by_client como antes",
+   one("select has_function_privilege('authenticated', 'public.book_slot(bigint,timestamptz,int,int,text,bigint[],jsonb)', 'execute')")
+   and one("select has_function_privilege('authenticated', 'public.cancel_by_client(bigint)', 'execute')"))
+ok("R0: el cliente no puede llamar el núcleo directo", err(q("select book_slot_core(%s, null, 'X', null, false, %s, %s, 0, 0, 'mp', '{}', '{}', null)", (cli, sv, at(40, 9)), uid=cli)))
+ok("R0: invitado e integrante todavía no existen en el núcleo (not_supported)",
+   all(err(q(f"select book_slot_core(%s, {g}, 'X', {ph}, {nc}, %s, %s, 0, 0, 'mp', '{{}}', '{{}}', {sf})", (cli, sv, at(40, 9))), "not_supported")
+       for g, ph, nc, sf in (("1", "null", "false", "null"), ("null", "'2284'", "false", "null"), ("null", "null", "true", "null"), ("null", "null", "false", "1"))))
+ok("R0: sin cliente el núcleo pide ingresar", err(q("select book_slot_core(null, null, 'X', null, false, %s, %s, 0, 0, 'mp', '{}', '{}', null)", (sv, at(40, 9))), "login_required"))
+
 print("TODO OK" if not F else f"{F} FALLAS")
 sys.exit(1 if F else 0)
