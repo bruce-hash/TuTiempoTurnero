@@ -114,6 +114,10 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     trabaja a esa hora; carril ocupado → `slot_taken`; queda en `booking_staff_log`) y el aviso nuevo `reassign` al cliente
     de la app (campanita, push y email; ref `turno-integrante-momento`, `message_booking_id`; si vuelve a cambiar antes de
     mandarse, el viejo se saltea). `{profesional}` en los mensajes del negocio: el nombre de quien atiende, como lo cargó el negocio.
+    Parte 2c-2: `block_days(..., p_staff)` (vacaciones de un integrante, D68 (4): con turnos confirmados en esos días,
+    `staff_has_bookings` con la lista y no bloquea; si no, vencen sus reservas en pago y su 🏖️ va en su carril sin pisar los
+    bloqueos del local; nunca cancela) y `offer_slot(..., p_staff)` (una oferta es de un integrante; sin elegir, el único
+    activo, si no `staff_required`; `my_messages` trae `slot.staff_id`/`staff_name`).
     Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el

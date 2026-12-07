@@ -234,7 +234,9 @@ await caso("news", "cliente (seguidor)", "«Avisar a tus seguidores» (notify_fo
 
 await caso("offer", "cliente (seguidor)", "«Ofrecer turno» a un seguidor (offer_slot)", async () => {
   const s = slotAt(72);
-  await q("select offer_slot($1, $2::timestamptz, $3)", [s, new Date(new Date(s).getTime() + 1800e3).toISOString(), cli], owner);
+  // F1 (D68 (13)): con dos integrantes (el caso reassign sumó a Pablo), la oferta dice de quién
+  const tit = Number(await one("select id from provider_staff where provider_id = $1 and is_default", [pid]));
+  await q("select offer_slot($1, $2::timestamptz, $3, $4)", [s, new Date(new Date(s).getTime() + 1800e3).toISOString(), cli, tit], owner);
 }, { dev: "celu-cliente", title: /^Turno libre en Barbería Avisos$/ }, null);
 
 // ============================ Profesional: cobros, Mercado Pago, feriados, cuenta, prueba ============================

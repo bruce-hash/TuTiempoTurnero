@@ -462,7 +462,7 @@ ok("4/11: quien deja de seguir sale de la lista y del número al toque", fl2["co
    and one("select followers from providers where id = %s", (pid,)) == 1)
 ok("4/11: funciones nuevas con search_path fijo y solo para cuentas con sesión", one(
    "select bool_and(p.proconfig::text like '%%search_path%%') from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('provider_followers','offer_slot','follower_label')")
-   and not one("select has_function_privilege('anon', 'offer_slot(timestamptz,timestamptz,uuid)', 'execute') or has_function_privilege('anon', 'provider_followers()', 'execute')"))
+   and not one("select has_function_privilege('anon', 'offer_slot(timestamptz,timestamptz,uuid,bigint)', 'execute') or has_function_privilege('anon', 'provider_followers()', 'execute')"))
 
 # ---------- 10/11 · punto 3: dejar de seguir corta lo que estaba en la cola; suscripción vencida deja rastro ----------
 own5 = mkuser("seg5@push.test", "Seg Cinco")
