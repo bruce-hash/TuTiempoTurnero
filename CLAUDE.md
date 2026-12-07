@@ -87,6 +87,12 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `mp_account_error(..., p_notify)` avisa `mp_reconnect` («renovar-…» todavía cobra, «caida-…» ya no; uno por conexión) y el push
     y el email se saltean si ya anda (`mp_connection_ok`). `saveRefreshed` en `_shared/util.ts` reintenta guardar la llave renovada.
     `my_mp_status` suma `lost`, `error`, `expiring_at`; `admin_review` muestra las caídas (`lost`).
+  - F1 · R0 (7/12): un solo núcleo de reserva, `book_slot_core` (firma completa: cliente, invitado, nombre, celular,
+    seña obligatoria, servicio… integrante; sin grant para nadie), y `book_slot` como envoltorio de 7 parámetros; la
+    cancelación del cliente en `cancel_client_core(b)` y `cancel_by_client` como envoltorio. Integrantes (F1), secundarias
+    (F2) e invitados (F3) completan el núcleo con `create or replace` de la MISMA firma (hasta entonces, invitado, celular,
+    seña obligatoria e integrante dan `not_supported`). El cobro en MP se arma en `supabase/functions/_shared/preferencia.ts`
+    (`openPreference`): quien llama valida los holds; el monto sale de la base.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
