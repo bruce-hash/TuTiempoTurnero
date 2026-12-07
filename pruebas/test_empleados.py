@@ -162,7 +162,7 @@ slots = lambda staff, d=day, dur=60: [r[0] for r in q("select staff_slot_starts(
 ok("con un solo integrante, slot_starts y el turnero del titular dan lo mismo",
    [r[0] for r in q("select slot_starts(%s, %s, 60)", (pid3, day))] == slots(tit3) and len(slots(tit3)) == 13)
 mia = one("insert into provider_staff (provider_id, name, sort, own_hours) values (%s, 'Mía', 1, true) returning id", (pid3,))
-q("insert into service_staff values (%s, %s, %s)", (sv3, mia, pid3))   # en la parte 2b, con staff_save
+q("insert into service_staff values (%s, %s, %s)", (sv3, mia, pid3))
 dow = int(one("select extract(dow from %s::date)", (day,)))
 q("insert into staff_hours values (%s, %s, 1, '06:00', '09:00'), (%s, %s, 2, '20:00', '22:00')", (mia, dow, mia, dow))
 ok("un integrante con horario propio tiene sus franjas, aunque estén fuera del horario del negocio",
@@ -220,6 +220,95 @@ ok("la ocupación se puede ver por integrante (D68 (13))", (occ_all, occ_mia, oc
 ok("el turnero de un integrante no lo puede pedir la app (interno)",
    err(q("select staff_slot_starts(%s, %s, %s, 60)", (pid3, mia, day), role="anon"))
    and err(q("select staff_slot_starts(%s, %s, %s, 60)", (pid3, mia, day), uid=own3)))
+
+# ---------- parte 2b: el equipo desde el panel ----------
+own4 = mkuser("vero@emp.ar", "Vero")
+pid4, acc4 = negocio(own4, "Vero Uñas", "30111004", "2284 4")
+tit4 = one("select id from provider_staff where provider_id = %s and is_default", (pid4,))
+sa = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'u', 'Esmaltado', 30, 8000) returning id", (pid4,), uid=own4)
+sb = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'u', 'Kapping', 60, 15000) returning id", (pid4,), uid=own4)
+save = lambda *a, uid=own4: q("select staff_save(%s, %s, %s, %s)", a, uid=uid)
+r = save(None, "  Juli <b>  ", None, [sa])
+juli = r[0][0]["id"] if not isinstance(r, Exception) else None
+ok("staff_save da de alta un integrante con el nombre limpio y sus servicios",
+   juli and one("select name from provider_staff where id = %s", (juli,)) == "Juli b"
+   and [x[0] for x in q("select service_id from service_staff where staff_id = %s", (juli,))] == [sa], r)
+ok("un nombre vacío o solo símbolos no vale", err(save(None, "  <> ", None, None), "bad_name"))
+ok("dos integrantes activos no se llaman igual", err(save(None, "JULI B", None, None), "name_taken"))
+ok("no se agrega a otro negocio ni con servicios ajenos",
+   err(save(juli, "Juli", None, [sv3]), "bad_service") and err(save(mia, "X", None, None), "not_found")
+   and err(save(None, "X", None, None, uid=cli), "not_provider"))
+ok("no deja un servicio sin nadie que lo haga",
+   err(save(tit4, "Vero", None, [sa]), "service_without_staff")
+   and [x[0] for x in q("select service_id from service_staff where staff_id = %s order by 1", (tit4,))] == sorted([sa, sb]))
+ok("un servicio nuevo va a todos los integrantes activos",
+   one("select count(*) from service_staff where service_id = %s", (one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'u', 'Retiro', 30, 3000) returning id", (pid4,), uid=own4),)) == 2)
+bj = manual(pid4, own4, at(5, 10), staff=juli)[0][0]
+q("update bookings set service_id = %s where id = %s", (sa, bj))
+r = save(juli, "Juli", 3, [])
+ok("sacarle un servicio no cancela sus turnos: los devuelve para que el dueño decida",
+   not isinstance(r, Exception) and [x["id"] for x in r[0][0]["affected"]] == [bj]
+   and one("select status from bookings where id = %s", (bj,)) == "confirmed"
+   and one("select sort from provider_staff where id = %s", (juli,)) == 3, r)
+for i in range(18): save(None, f"Ayudante {i}", None, None)
+ok("hasta 20 integrantes activos", err(save(None, "Uno más", None, None), "too_many_staff"))
+q("update provider_staff set active = false where provider_id = %s and name like 'Ayudante%%'", (pid4,))
+
+# horario propio
+hs = lambda staff, own, h, uid=own4: q("select staff_hours_save(%s, %s, %s)", (staff, own, json.dumps(h)), uid=uid)
+dow5 = int(at(5, 10).strftime("%w"))
+ok("horarios inválidos no se guardan (y no cambia nada)",
+   all(err(hs(juli, True, h), "bad_hours") for h in (
+       [{"dow": 7, "shift": 1, "opens": "09:00", "closes": "12:00"}],
+       [{"dow": 1, "shift": 1, "opens": "12:00", "closes": "09:00"}],
+       [{"dow": 1, "shift": 1, "opens": "09:00", "closes": "13:00"}, {"dow": 1, "shift": 2, "opens": "12:00", "closes": "18:00"}],
+       [{"dow": 1, "shift": 1, "opens": "9"}], {"dow": 1}))
+   and one("select own_hours from provider_staff where id = %s", (juli,)) is False)
+r = hs(juli, True, [{"dow": dow5, "shift": 1, "opens": "14:00", "closes": "18:00"}])
+ok("un horario propio que deja afuera un turno lo guarda igual y lo devuelve",
+   not isinstance(r, Exception) and [x["id"] for x in r[0][0]["affected"]] == [bj]
+   and one("select count(*) from staff_hours where staff_id = %s", (juli,)) == 1
+   and one("select status from bookings where id = %s", (bj,)) == "confirmed", r)
+r = hs(juli, False, [])
+ok("volver al horario del negocio: el turno ya no queda afuera",
+   not isinstance(r, Exception) and r[0][0]["affected"] == [] and one("select own_hours from provider_staff where id = %s", (juli,)) is False, r)
+ok("no se toca el horario de un integrante ajeno", err(hs(mia, True, []), "not_found"))
+
+# «no atiendo» y baja
+sa_ = lambda staff, act, uid=own4: q("select staff_set_active(%s, %s)", (staff, act), uid=uid)
+e = sa_(juli, False)
+ok("con turnos futuros no se da de baja: la lista va en el detalle",
+   err(e, "staff_has_bookings") and [x["id"] for x in json.loads(e.diag.message_detail)] == [bj], e)
+q("update bookings set status = 'cancelled_provider' where id = %s", (bj,))
+r = sa_(juli, False)
+ok("sin turnos, «no atiendo»", not isinstance(r, Exception)
+   and one("select active from provider_staff where id = %s", (juli,)) is False, r)
+ok("el último integrante activo no se da de baja", err(sa_(tit4, False), "last_staff"))
+save(None, "juli", None, None)
+ok("al volver, el nombre no puede estar tomado", err(sa_(juli, True), "name_taken"))
+q("update provider_staff set active = false where provider_id = %s and name = 'juli'", (pid4,))
+ok("vuelve a atender", not isinstance(sa_(juli, True), Exception) and one("select active from provider_staff where id = %s", (juli,)))
+ok("con un servicio que solo hace él, no se va",
+   not isinstance(q("select service_staff_set(%s, %s)", (sb, [juli]), uid=own4), Exception)
+   and err(sa_(juli, False), "service_without_staff") and one("select active from provider_staff where id = %s", (juli,)))
+
+# quién hace un servicio
+bt = manual(pid4, own4, at(6, 10), staff=tit4)[0][0]
+q("update bookings set service_id = %s where id = %s", (sa, bt))
+r = q("select service_staff_set(%s, %s)", (sa, [juli]), uid=own4)
+ok("service_staff_set cambia quién lo hace y devuelve los turnos de quien lo dejó",
+   not isinstance(r, Exception) and [x["id"] for x in r[0][0]["affected"]] == [bt]
+   and [x[0] for x in q("select staff_id from service_staff where service_id = %s", (sa,))] == [juli], r)
+ok("un servicio sin nadie, o con un integrante ajeno, no",
+   err(q("select service_staff_set(%s, %s)", (sa, []), uid=own4), "service_without_staff")
+   and err(q("select service_staff_set(%s, %s)", (sa, [mia]), uid=own4), "bad_staff")
+   and err(q("select service_staff_set(%s, %s)", (sv3, [tit4]), uid=own4), "not_found"))
+ok("las funciones del panel no las llama el público",
+   all(err(q(s, a, role="anon")) for s, a in (
+       ("select staff_save(null, 'X', null, null)", None), ("select staff_hours_save(%s, false, '[]')", (juli,)),
+       ("select staff_set_active(%s, true)", (juli,)), ("select service_staff_set(%s, %s)", (sa, [juli])))))
+ok("las auxiliares internas no las llama nadie de la app",
+   err(q("select staff_future_bookings(%s)", (juli,), uid=own4)) and err(q("select staff_service_orphan(%s)", (pid4,), uid=own4)))
 
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
