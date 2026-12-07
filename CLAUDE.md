@@ -47,6 +47,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     un turno que corta la secuencia: `slotsFor` en `src/lib/turnero.js` y `slot_starts` en la base hacen la misma cuenta.
     Sin descanso entre turnos (C39). AUD M-1: el aviso mínimo, igual que `book_slot` (comienzo >= ahora + `notice_min`, sea el
     día que sea): `noticeOk` en `src/lib/aviso-minimo.js` (el profesional que agenda a mano sigue como antes).
+  - Etapa 1 (6/12): preguntas previas a la reserva en `src/lib/preguntas.js` (las del rubro, `RUBRO[cat].q`; `cleanIntake`
+    manda solo respuestas válidas a `book_slot(p_intake)`): opcionales en la confirmación (`intakeBox`) y en la ficha del turno de la Agenda (`intakeDetail`).
   - V8 (C52): `src/lib/precios.js` vuelve a pedir los precios del prestador en el perfil y la confirmación (al volver a la
     pestaña, cada minuto y antes de cobrar): el cliente nunca ve un precio y paga otro.
   - V4: la Caja es "Caja del día" en Finanzas (C34; `src/views/prestador/caja.js` quedó con los formularios). Medios de

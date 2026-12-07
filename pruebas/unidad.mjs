@@ -284,6 +284,17 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("aviso mínimo: 24 h también corta mañana (15:00 no, 15:01 sí)", !noticeOk("2026-10-22", "15:00", 1440, now) && noticeOk("2026-10-22", "15:01", 1440, now));
   ok("aviso mínimo: sin aviso, lo que ya empezó no; lo que viene sí", !noticeOk("2026-10-21", "15:00", 0, now) && noticeOk("2026-10-21", "15:01", 0, now) && noticeOk("2026-10-21", "15:01", null, now));
   ok("aviso mínimo: el borde exacto cuenta (como t >= now() + aviso)", noticeOk("2026-10-21", "16:00", 60, new Date("2026-10-21T15:00:00")));
+  // E-19: preguntas previas del rubro: qué viaja a book_slot y qué ve el profesional
+  const { cleanIntake, intakeAlerts, intakeQuestions, intakeRows } = await import("../src/lib/preguntas.js");
+  ok("preguntas: cada rubro trae las suyas (uñas: forma, largo, diseño)", intakeQuestions("u").map(([k]) => k).join() === "forma,largo,diseno" && intakeQuestions("zz").length === 0);
+  ok("preguntas: viaja solo lo del rubro, con una opción válida y texto de hasta 200",
+     JSON.stringify(cleanIntake("u", { forma: "Almendra", largo: "Larguísimo", diseno: "  francesita " + "x".repeat(300), otra: "y", estilo: "Fade" }))
+       === JSON.stringify({ forma: "Almendra", diseno: ("francesita " + "x".repeat(300)).slice(0, 200) }));
+  ok("preguntas: sin respuestas, nada", JSON.stringify(cleanIntake("u", {})) === "{}" && JSON.stringify(cleanIntake("u", null)) === "{}" && JSON.stringify(cleanIntake("u", { forma: 3 })) === "{}");
+  ok("preguntas: el profesional ve pregunta y respuesta en el orden del rubro (y lo desconocido con su clave)",
+     JSON.stringify(intakeRows("u", { diseno: "francesita", forma: "Coffin", vieja: "dato" })) === JSON.stringify([["Forma", "Coffin"], ["¿Qué diseño o color querés?", "francesita"], ["vieja", "dato"]])
+     && intakeRows("u", null).length === 0 && intakeRows("u", { forma: "  " }).length === 0);
+  ok("preguntas: los avisos al profesional (alergia al tinte, embarazo)", intakeAlerts("p", { alergia: "Sí" }).length === 1 && intakeAlerts("m", { embarazo: "Sí" })[0].startsWith("Embarazada") && intakeAlerts("u", { forma: "Coffin" }).length === 0);
 }
 
 console.log(F ? `${F} FALLAS` : "TODO OK");

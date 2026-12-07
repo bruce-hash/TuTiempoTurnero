@@ -45,6 +45,7 @@ async function liveBook(form) {
         return;
       }
     }
+    readIntake();
     const res = await api.book({
       pid: S.pid,
       svcIdx: S.svc,

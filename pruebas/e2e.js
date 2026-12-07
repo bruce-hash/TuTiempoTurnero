@@ -164,7 +164,12 @@ async function turnoConMargen(p) {
   ok("contraseña incorrecta avisa (y propone recuperarla, no un código)", (await pg.locator("#ai_p_err").innerText().catch(() => "")).includes("recuperá tu contraseña"));
   await pg.fill("#ai_p", "cliente12345"); await pg.click("#fLogin button[type=submit]"); await pg.waitForSelector("#fTurno"); await wait();
   ok("vuelve al pago ya logueado", (await txt()).includes("Confirmá tu turno"));
-  ok("checkout: seña obligatoria (4/11: fija del 30%, $3.600 de $12.000) y el resto en efectivo o Mercado Pago, sin preguntas ni saldo", (await pg.locator("[data-paym=mp]").count()) === 1 && (await pg.locator("[data-paym=cash]").count()) === 1 && !(await pg.locator(".intake").count()) && !(await txt()).includes("Saldo") && (await txt()).includes("$3.600"));
+  ok("checkout: seña obligatoria (4/11: fija del 30%, $3.600 de $12.000) y el resto en efectivo o Mercado Pago, sin saldo", (await pg.locator("[data-paym=mp]").count()) === 1 && (await pg.locator("[data-paym=cash]").count()) === 1 && !(await txt()).includes("Saldo") && (await txt()).includes("$3.600"));
+  // E-19: las preguntas previas del rubro (uñas), opcionales; las contesta y llegan a la Agenda de Sofía
+  ok("E-19: la confirmación trae las preguntas previas de uñas, opcionales, y dice que las ve la profesional",
+     (await pg.locator(".intake [data-iqk=forma]").count()) === 5 && (await pg.locator(".intake [data-iq=diseno]").count()) === 1 && /opcional/i.test(await pg.locator(".intake").innerText())
+     && /lo ve Sofía Benítez Studio en su agenda/i.test(await pg.locator(".intake").innerText()));
+  await pg.click('.intake [data-iqk=forma][data-iqv="Almendra"]'); await pg.fill(".intake [data-iq=diseno]", "Francesita con brillo"); await wait(200);
   ok("D34: la comisión va aparte de la seña, sobre el precio (10% del servicio = $1.200) y se paga $4.800 (4/11: con la seña fija del 30%)", (await pg.locator(".feerow").innerText()).includes("10% del servicio") && (await pg.locator(".feerow").innerText()).includes("$1.200") && (await pg.locator("#fTurno .tot").innerText()).includes("$4.800") && (await pg.locator("#fTurno button[type=submit]").innerText()).includes("$4.800"));
   // C52 (V8): el prestador cambia el precio mientras la clienta está en la confirmación
   const holdsAntes = (await q("select count(*)::int c from bookings where status = 'hold'"))[0].c;
@@ -186,9 +191,24 @@ async function turnoConMargen(p) {
   ok("D30: el resumen muestra los tres conceptos por separado (seña, comisión de TuTiempo y costo de Mercado Pago con su plazo)",
      fr30.length === 2 && fr30[0].includes("10% del servicio") && fr30[0].includes("$1.200") && /acreditación en 10 días, 5,31% del total/.test(fr30[1]) && fr30[1].includes("$270")
      && (await pg.locator("#fTurno").innerText()).includes("Se suma la comisión de TuTiempo y el costo de Mercado Pago"));
+  ok("E-19: las respuestas siguen ahí después de los cambios de precio (la pantalla se volvió a dibujar)",
+     (await pg.getAttribute('.intake [data-iqk=forma][data-iqv="Almendra"]', "aria-pressed")) === "true" && (await pg.inputValue(".intake [data-iq=diseno]")) === "Francesita con brillo");
   await Promise.all([pg.waitForURL(/mp=success/).catch(() => {}), pg.click("#fTurno button[type=submit]")]);
   await pg.waitForSelector(".booked", { timeout: 8000 }).catch(() => {}); await wait(800);
   ok("vuelve de Mercado Pago con el turno confirmado", await pg.isVisible(".booked"));
+  {
+    // E-19: en la base y en la ficha del turno de la Agenda de Sofía
+    const bi = (await q("select id, intake, to_char(starts_at at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD') d from bookings where client_id = (select id from auth.users where email='ana@test.ar') order by id desc limit 1"))[0];
+    ok("E-19: las respuestas quedan en el turno (solo lo contestado)", JSON.stringify(bi.intake) === JSON.stringify({ forma: "Almendra", diseno: "Francesita con brillo" }), JSON.stringify(bi.intake));
+    const ctxI = await b.newContext({ viewport: { width: 400, height: 900 } }); const pi = await ctxI.newPage(); pi.on("pageerror", (e) => errs.push(e.message));
+    await pi.goto(BASE + "/ingresar"); await pi.waitForSelector("#ai_e"); await pi.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+    await pi.fill("#ai_e", "sofia@test.ar"); await pi.fill("#ai_p", "prestador123"); await pi.click("#fLogin button[type=submit]"); await pi.waitForSelector(".bhead", { timeout: 10000 }).catch(() => {});
+    await pi.evaluate((d) => { S.aday = d; S.awk = null; S.sel = null; render(); }, bi.d); await pi.waitForSelector(`.ev[data-sel="${bi.id}"]`, { timeout: 8000 }).catch(() => {});
+    await pi.click(`.ev[data-sel="${bi.id}"]`).catch(() => {}); await pi.waitForSelector(".detail .iqkv", { timeout: 8000 }).catch(() => {});
+    const det = await pi.locator(".detail").innerText().catch(() => "");
+    ok("E-19: Sofía ve las respuestas en la ficha del turno de la Agenda", /Respuestas del cliente/i.test(det) && /Forma\s*Almendra/.test(det) && /¿Qué diseño o color querés\?\s*Francesita con brillo/.test(det) && !/Largo/.test(det), det.replace(/\s+/g, " ").slice(0, 300));
+    await ctxI.close();
+  }
   const bk30 = (await q("select deposit, client_fee, mp_fee, paid_mp, app_fee, paid_mp_fee, status from bookings where client_id = (select id from auth.users where email='ana@test.ar') order by id desc limit 1"))[0];
   ok("D30: en la base: seña completa para la prestadora, comisión de TuTiempo y lo de Mercado Pago aparte",
      bk30 && bk30.status === "confirmed" && bk30.deposit === 3600 && bk30.client_fee === 1200 && bk30.mp_fee === 270 && bk30.paid_mp === 3600 && bk30.app_fee === 1200 && bk30.paid_mp_fee === 270, JSON.stringify(bk30));
