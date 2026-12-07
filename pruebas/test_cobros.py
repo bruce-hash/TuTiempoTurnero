@@ -848,10 +848,8 @@ pm31 = q("select outcome, review_reasons, mp_cost, mp_cost_expected from payment
 ok("D48 (4/12): Mercado Pago cobró un % que no es el de ningún plazo (6,31%): el turno y el pago se confirman (ya no va a revisar) y se guardan los dos números",
    bk(b31)[0] == "confirmed" and pm31 == ("confirmed", [], 400, 336)
    and one("select payout_term from provider_settings where provider_id = %s", (pid,)) == "d10")
-nt = one("select body from provider_notices where provider_id = %s and kind = 'mp_cost' and ref = 'costo-P-D30-MAL'", (pid,))
-ok("D30: el prestador recibe el aviso con los dos números", nt is not None and "6,31% ($400)" in nt and "5,31% ($336)" in nt)
-ok("v2: el aviso ya no manda a «tu perfil (Cobros)»: «Si tu cuenta tiene otras tasas, avisanos.»",
-   nt.endswith("en el pago n° P-D30-MAL. Si tu cuenta tiene otras tasas, avisanos.") and "Cobros" not in nt)
+ok("D53 (6/12): el prestador ya no recibe el aviso de la campanita por ese costo (sigue guardado en el pago)",
+   one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_cost' and ref = 'costo-P-D30-MAL'", (pid,)) == 0)
 ok("D48 (4/12): ese pago ya no aparece en Para revisar del admin", not any(x["mp_payment_id"] == "P-D30-MAL"
    for x in one("select admin_review()", uid=adm)["payments"]))
 r32 = book(sv, at(28, 11), cli)[0][0]; b32 = r32["booking_ids"][0]
@@ -1017,6 +1015,77 @@ ha = book(sv, at(d43, 9), cli3)[0][0]["booking_ids"]
 ra = pay(ha, "PAGO-REACT", total_of(ha[0]), fee_of(ha[0]), pid, acc1)
 ok("D43: reactivado, un pago nuevo normal confirma el turno (y en el mismo horario que se devolvió)",
    ra["confirmed"] == 1 and bk(ha[0], "status") == ("confirmed",) and one("select count(*) from refunds where booking_id = %s", (ha[0],)) == 0)
+
+# ---------- Etapa 1 · Refuerzo de Mercado Pago ----------
+def notices(p, kind, ref_like="%"):
+    return one("select count(*) from provider_notices where provider_id = %s and kind = %s and ref like %s", (p, kind, ref_like))
+def connect_try(p, mp_user):
+    return q("select mp_connect(%s, %s, %s, %s, 15552000)", (p, mp_user, enc(f"tok-{mp_user}"), enc(f"ref-{mp_user}")), role="service_role")
+def mails(uid, kind):
+    return one("select count(*) from email_outbox where user_id = %s and kind = %s", (uid, kind))
+ok("Etapa 1: una sola versión de mp_connect y de mp_account_error", one("select count(*) from pg_proc where proname = 'mp_connect'") == 1
+   and one("select count(*) from pg_proc where proname = 'mp_account_error'") == 1)
+ok("Etapa 1: los tipos nuevos están en los checks (avisos y emails)",
+   "mp_linked" in one("select pg_get_constraintdef(oid) from pg_constraint where conname = 'provider_notices_kind_check'")
+   and all(k in one("select pg_get_constraintdef(oid) from pg_constraint where conname = 'email_outbox_kind_check'") for k in ("mp_linked", "mp_reconnect")))
+# la renovación de acc1 falló dos veces más arriba (con la llave todavía vigente): un solo aviso «renovar» y su email
+ok("R-T2: la renovación que falla avisa al negocio una sola vez por conexión (campanita y email)",
+   notices(pid, "mp_reconnect", f"renovar-{acc1}-%") == 1 and mails(owner, "mp_reconnect") == 1
+   and "vence el" in one("select body from provider_notices where provider_id = %s and kind = 'mp_reconnect'", (pid,)))
+ok("R-T2: …y queda en la bitácora cada error distinto", one("select count(*) from mp_account_log where mp_account_id = %s and action = 'error'", (acc1,)) == 2)
+q("update auth.users set email_confirmed_at = now() where id in (%s, %s)", (owner, otro))
+q("select emails_due(100000)", role="service_role")
+ok("R-T2: si ya se renovó bien, el email de «Revisá la conexión» no se manda",
+   q("select status, skip_reason from email_outbox where user_id = %s and kind = 'mp_reconnect'", (owner,)) == [("skipped", "stale")])
+st = one("select my_mp_status()", uid=owner)
+ok("my_mp_status: conectado y sin error", st["can_charge"] is True and st["error"] is False and st["lost"] is False and st["expiring_at"] is None)
+
+# otro prestador: conecta, cambia de cuenta, y la cuenta que cobra en un negocio no se conecta en otro
+a901 = connect(pid_x, "901")
+ok("conectar por primera vez: sin aviso de cambio", notices(pid_x, "mp_linked") == 0
+   and q("select action from mp_account_log where provider_id = %s order by id", (pid_x,)) == [("connect",)])
+a902 = connect(pid_x, "902")
+ok("F2-10: cambiar la cuenta conectada avisa al negocio (campanita y email) y queda en la bitácora con la anterior",
+   notices(pid_x, "mp_linked") == 1 and mails(otro, "mp_linked") == 1
+   and "Si no fuiste vos" in one("select body from provider_notices where provider_id = %s and kind = 'mp_linked'", (pid_x,))
+   and one("select detail from mp_account_log where mp_account_id = %s and action = 'change'", (a902,)) == {"mp_user_id": "902", "before": "901"})
+connect(pid_x, "902")
+ok("volver a conectar la misma cuenta: reconnect, sin otro aviso", notices(pid_x, "mp_linked") == 1
+   and q("select action from mp_account_log where provider_id = %s order by id desc limit 1", (pid_x,)) == [("reconnect",)])
+ok("F2-3: la cuenta que cobra en un negocio no se conecta en otro (en los dos sentidos)",
+   err(connect_try(pid, "902"), "account_in_use") and err(connect_try(pid_x, "111"), "account_in_use")
+   and one("select count(*) from mp_accounts where provider_id = %s and mp_user_id = '902'", (pid,)) == 0
+   and one("select status from mp_accounts where id = %s", (acc1,)) == "active")
+ok("…pero una que quedó solo para devoluciones en otro negocio sí", not err(connect_try(pid_x, "901"))
+   and one("select status from mp_accounts where id = %s", (a901,)) == "active")
+connect(pid_x, "902")
+mails0 = mails(otro, "mp_linked")
+# la cuenta cae (venció y no se pudo renovar)
+q("update providers set status = 'active' where id = %s", (pid_x,))   # «Para revisar» muestra las caídas de negocios activos
+svc_role("select mp_account_error(%s, 'No se pudo renovar la llave (400)', true)", (a902,))
+ok("R-T2: la cuenta que cobra se cae: deja de cobrar, aviso «caída» con email",
+   one("select status from mp_accounts where id = %s", (a902,)) == "refunds_only" and notices(pid_x, "mp_reconnect", f"caida-{a902}-%") == 1
+   and mails(otro, "mp_reconnect") == 1 and mails(otro, "mp_linked") == mails0
+   and one("select count(*) from mp_account_log where mp_account_id = %s and action = 'expired'", (a902,)) == 1)
+svc_role("select mp_account_error(%s, 'No se pudo renovar la llave (400)', true)", (a902,))
+ok("…si vuelve a fallar no avisa otra vez", notices(pid_x, "mp_reconnect") == 1)
+st = one("select my_mp_status()", uid=otro)
+ok("my_mp_status: la conexión se perdió (lost)", st["can_charge"] is False and st["lost"] is True)
+cuentas = {x["id"]: x for x in one("select admin_review()", uid=adm)["accounts"]}
+ok("R-T2: el admin la ve en Para revisar aunque no tenga devoluciones pendientes (lost)", a902 in cuentas and cuentas[a902]["lost"] is True
+   and cuentas[a902]["provider_name"] == "Otro Prov")
+svc_role("select mp_account_error(%s, 'Llave rota', false, false)", (a901,))
+ok("una cuenta que ya no cobra no avisa (y p_notify = false tampoco)", notices(pid_x, "mp_reconnect") == 1)
+connect(pid_x, "902")
+ok("al volver a conectarla sale de Para revisar y el estado vuelve a la normalidad",
+   a902 not in {x["id"] for x in one("select admin_review()", uid=adm)["accounts"]}
+   and one("select my_mp_status()", uid=otro)["lost"] is False and one("select my_mp_status()", uid=otro)["can_charge"] is True)
+q("select emails_due(100000)", role="service_role")
+ok("…y el email de «Volvé a conectar» ya no se manda", q("select skip_reason from email_outbox where user_id = %s and kind = 'mp_reconnect'", (otro,)) == [("stale",)])
+ok("la bitácora no la lee nadie de la app ni se llama mp_connection_ok", err(q("select * from mp_account_log", uid=otro))
+   and err(q("select * from mp_account_log", uid=adm)) and err(q("select mp_connection_ok(%s)", (pid_x,), uid=otro)))
+ok("mp_connect y mp_account_error siguen solo para el servidor", err(q("select mp_connect(%s, '1', 'a', 'b', 1, null)", (pid_x,), uid=otro))
+   and err(q("select mp_account_error(1, 'x', false, false)", uid=adm)))
 
 print("TODO OK" if not F else f"{F} FALLAS")
 sys.exit(1 if F else 0)

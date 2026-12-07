@@ -45,7 +45,10 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     del plazo del prestador con la misma cuenta entera que `charge_parts` en la base; la app solo la muestra.
   - V3 (D31): los horarios de un servicio se suceden cada "duración del servicio" desde la apertura y siguen donde termina
     un turno que corta la secuencia: `slotsFor` en `src/lib/turnero.js` y `slot_starts` en la base hacen la misma cuenta.
-    Sin descanso entre turnos (C39).
+    Sin descanso entre turnos (C39). AUD M-1: el aviso mínimo, igual que `book_slot` (comienzo >= ahora + `notice_min`, sea el
+    día que sea): `noticeOk` en `src/lib/aviso-minimo.js` (el profesional que agenda a mano sigue como antes).
+  - Etapa 1 (6/12): preguntas previas a la reserva en `src/lib/preguntas.js` (las del rubro, `RUBRO[cat].q`; `cleanIntake`
+    manda solo respuestas válidas a `book_slot(p_intake)`): opcionales en la confirmación (`intakeBox`) y en la ficha del turno de la Agenda (`intakeDetail`).
   - V8 (C52): `src/lib/precios.js` vuelve a pedir los precios del prestador en el perfil y la confirmación (al volver a la
     pestaña, cada minuto y antes de cobrar): el cliente nunca ve un precio y paga otro.
   - V4: la Caja es "Caja del día" en Finanzas (C34; `src/views/prestador/caja.js` quedó con los formularios). Medios de
@@ -79,6 +82,11 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     D46 (10/11): el stock lo lleva la base: sube con «Cargar compra» (`product_buy`, con su gasto), baja con la venta (trigger
     `walkins_stock`, `no_stock`) o «Ajustar stock» (`product_adjust`, `stock_adjustments`: roto, vencido, uso en el local; ni venta
     ni gasto); alta con `product_add`. La app no escribe `products.stock` (`products_stock_guard`): nada de `setStock`.
+  - Etapa 1 · Mercado Pago (D60, 6/12): `mp_connect(..., p_actor)` rechaza la cuenta que ya cobra en otro negocio (`account_in_use`,
+    `cuenta_en_uso` en la vuelta de `mp-oauth`) y deja la bitácora `mp_account_log` (sin llaves); otra cuenta → aviso `mp_linked`.
+    `mp_account_error(..., p_notify)` avisa `mp_reconnect` («renovar-…» todavía cobra, «caida-…» ya no; uno por conexión) y el push
+    y el email se saltean si ya anda (`mp_connection_ok`). `saveRefreshed` en `_shared/util.ts` reintenta guardar la llave renovada.
+    `my_mp_status` suma `lost`, `error`, `expiring_at`; `admin_review` muestra las caídas (`lost`).
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
@@ -200,9 +208,13 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
 - `pruebas/`: pruebas del cliente; `unidad.mjs` (reglas de los formularios sin navegador); `ancho.mjs` (ninguna pantalla más
   ancha que la ventana en 390 y 1366 px y nada con `hidden` a la vista); `test_db.py`, `test_cobros.py` (base: pagos,
   devoluciones, cuentas de MP) y `test_emails.py` (avisos por email: cola, reintentos, opción del cliente);
-  `test_mudanza.py` (una base de la versión 31 con llaves en texto plano, migrada hasta la última; base limpia aparte);
+  `test_concurrencia.py` (P0: reservas a la vez con conexiones reales, la inserción que espera y el pago tardío, con barreras y
+  `pg_blocking_pids`, sin sleep) y `test_load.py` (200.000 negocios y 60 reservas del mismo horario; ~2 min); `test_mudanza.py` (una base de la versión 31 con llaves en texto plano, migrada hasta la última; base limpia aparte);
   `funciones/` (las Edge Functions reales con Deno contra un Mercado Pago falso, `npm run test:funciones`; `avisos.ts`,
   `npm run test:avisos`: cada tipo de push y de email desde la acción real que lo dispara hasta lo que llega, con una tabla).
+  Auditoría de seguridad (docs/05): `auditoria_seguridad.py` (base: controles `OK`/`FAIL` y `HALLAZGO Sxx` mientras un
+  hallazgo siga abierto; `--estricto` falla si queda alguno) y `auditoria_xss.js` (navegador: textos con HTML en todo lo que
+  escribe un usuario). No corren en el CI: se corren al cerrar un bloque que arregle hallazgos.
 
 ## Arquitectura del frontend (respetarla)
 
@@ -235,7 +247,7 @@ el registro. Una función nueva = vista + `data-act` + `registerClick(...)` en e
   `developer`. Nunca commit directo a `main`. Commits chicos, en español.
 - Si trabajás en un entorno aislado, hacé push de la rama al terminar y avisá el nombre.
 - Ningún bloque termina con pruebas en rojo. Antes de cerrar cada bloque corré, según lo que tocaste:
-  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
+  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
   Edge Functions o los cobros (Deno 2.1.4, Postgres y PostgREST); `npm run test:unidad`, `npm run test:crawl`,
   `npm run test:ancho`, `npm run test:clicks` y `npm run test:sin-demo` (frontend); `npm run test:e2e`, `npm run test:rutas`, `npm run test:captcha`, `npm run test:verificar`, `npm run test:pwa`, `npm run test:partes` y `npm run test:comparar` (navegador
   real, necesitan Postgres y PostgREST: ver abajo); `npm run test:htaccess` y `npm run test:litespeed` si tocás el

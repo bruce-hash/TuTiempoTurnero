@@ -164,7 +164,12 @@ async function turnoConMargen(p) {
   ok("contraseña incorrecta avisa (y propone recuperarla, no un código)", (await pg.locator("#ai_p_err").innerText().catch(() => "")).includes("recuperá tu contraseña"));
   await pg.fill("#ai_p", "cliente12345"); await pg.click("#fLogin button[type=submit]"); await pg.waitForSelector("#fTurno"); await wait();
   ok("vuelve al pago ya logueado", (await txt()).includes("Confirmá tu turno"));
-  ok("checkout: seña obligatoria (4/11: fija del 30%, $3.600 de $12.000) y el resto en efectivo o Mercado Pago, sin preguntas ni saldo", (await pg.locator("[data-paym=mp]").count()) === 1 && (await pg.locator("[data-paym=cash]").count()) === 1 && !(await pg.locator(".intake").count()) && !(await txt()).includes("Saldo") && (await txt()).includes("$3.600"));
+  ok("checkout: seña obligatoria (4/11: fija del 30%, $3.600 de $12.000) y el resto en efectivo o Mercado Pago, sin saldo", (await pg.locator("[data-paym=mp]").count()) === 1 && (await pg.locator("[data-paym=cash]").count()) === 1 && !(await txt()).includes("Saldo") && (await txt()).includes("$3.600"));
+  // E-19: las preguntas previas del rubro (uñas), opcionales; las contesta y llegan a la Agenda de Sofía
+  ok("E-19: la confirmación trae las preguntas previas de uñas, opcionales, y dice que las ve la profesional",
+     (await pg.locator(".intake [data-iqk=forma]").count()) === 5 && (await pg.locator(".intake [data-iq=diseno]").count()) === 1 && /opcional/i.test(await pg.locator(".intake").innerText())
+     && /lo ve Sofía Benítez Studio en su agenda/i.test(await pg.locator(".intake").innerText()));
+  await pg.click('.intake [data-iqk=forma][data-iqv="Almendra"]'); await pg.fill(".intake [data-iq=diseno]", "Francesita con brillo"); await wait(200);
   ok("D34: la comisión va aparte de la seña, sobre el precio (10% del servicio = $1.200) y se paga $4.800 (4/11: con la seña fija del 30%)", (await pg.locator(".feerow").innerText()).includes("10% del servicio") && (await pg.locator(".feerow").innerText()).includes("$1.200") && (await pg.locator("#fTurno .tot").innerText()).includes("$4.800") && (await pg.locator("#fTurno button[type=submit]").innerText()).includes("$4.800"));
   // C52 (V8): el prestador cambia el precio mientras la clienta está en la confirmación
   const holdsAntes = (await q("select count(*)::int c from bookings where status = 'hold'"))[0].c;
@@ -186,9 +191,24 @@ async function turnoConMargen(p) {
   ok("D30: el resumen muestra los tres conceptos por separado (seña, comisión de TuTiempo y costo de Mercado Pago con su plazo)",
      fr30.length === 2 && fr30[0].includes("10% del servicio") && fr30[0].includes("$1.200") && /acreditación en 10 días, 5,31% del total/.test(fr30[1]) && fr30[1].includes("$270")
      && (await pg.locator("#fTurno").innerText()).includes("Se suma la comisión de TuTiempo y el costo de Mercado Pago"));
+  ok("E-19: las respuestas siguen ahí después de los cambios de precio (la pantalla se volvió a dibujar)",
+     (await pg.getAttribute('.intake [data-iqk=forma][data-iqv="Almendra"]', "aria-pressed")) === "true" && (await pg.inputValue(".intake [data-iq=diseno]")) === "Francesita con brillo");
   await Promise.all([pg.waitForURL(/mp=success/).catch(() => {}), pg.click("#fTurno button[type=submit]")]);
   await pg.waitForSelector(".booked", { timeout: 8000 }).catch(() => {}); await wait(800);
   ok("vuelve de Mercado Pago con el turno confirmado", await pg.isVisible(".booked"));
+  {
+    // E-19: en la base y en la ficha del turno de la Agenda de Sofía
+    const bi = (await q("select id, intake, to_char(starts_at at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD') d from bookings where client_id = (select id from auth.users where email='ana@test.ar') order by id desc limit 1"))[0];
+    ok("E-19: las respuestas quedan en el turno (solo lo contestado)", JSON.stringify(bi.intake) === JSON.stringify({ forma: "Almendra", diseno: "Francesita con brillo" }), JSON.stringify(bi.intake));
+    const ctxI = await b.newContext({ viewport: { width: 400, height: 900 } }); const pi = await ctxI.newPage(); pi.on("pageerror", (e) => errs.push(e.message));
+    await pi.goto(BASE + "/ingresar"); await pi.waitForSelector("#ai_e"); await pi.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+    await pi.fill("#ai_e", "sofia@test.ar"); await pi.fill("#ai_p", "prestador123"); await pi.click("#fLogin button[type=submit]"); await pi.waitForSelector(".bhead", { timeout: 10000 }).catch(() => {});
+    await pi.evaluate((d) => { S.aday = d; S.awk = null; S.sel = null; render(); }, bi.d); await pi.waitForSelector(`.ev[data-sel="${bi.id}"]`, { timeout: 8000 }).catch(() => {});
+    await pi.click(`.ev[data-sel="${bi.id}"]`).catch(() => {}); await pi.waitForSelector(".detail .iqkv", { timeout: 8000 }).catch(() => {});
+    const det = await pi.locator(".detail").innerText().catch(() => "");
+    ok("E-19: Sofía ve las respuestas en la ficha del turno de la Agenda", /Respuestas del cliente/i.test(det) && /Forma\s*Almendra/.test(det) && /¿Qué diseño o color querés\?\s*Francesita con brillo/.test(det) && !/Largo/.test(det), det.replace(/\s+/g, " ").slice(0, 300));
+    await ctxI.close();
+  }
   const bk30 = (await q("select deposit, client_fee, mp_fee, paid_mp, app_fee, paid_mp_fee, status from bookings where client_id = (select id from auth.users where email='ana@test.ar') order by id desc limit 1"))[0];
   ok("D30: en la base: seña completa para la prestadora, comisión de TuTiempo y lo de Mercado Pago aparte",
      bk30 && bk30.status === "confirmed" && bk30.deposit === 3600 && bk30.client_fee === 1200 && bk30.mp_fee === 270 && bk30.paid_mp === 3600 && bk30.app_fee === 1200 && bk30.paid_mp_fee === 270, JSON.stringify(bk30));
@@ -216,6 +236,33 @@ async function turnoConMargen(p) {
     }
     const cli31 = (await pv.evaluate(([pid, d]) => slotsFor(pid, d, 60, null, true).list.filter((x) => x.free).map((x) => x.time), [sid, d31])).filter((t) => t >= desde31);
     ok("D31: la app y la base calculan los mismos horarios (servicio de 60 min, el día del turno de Ana)", srv31.length > 0 && JSON.stringify(srv31) === JSON.stringify(cli31), JSON.stringify([srv31, cli31]));
+    // AUD M-1: el aviso mínimo, igual en la app y en la base, también para otro día. Un aviso que corta justo el primer
+    // horario del próximo día con horarios (30 min de margen para el reloj); antes la app solo lo aplicaba a hoy
+    {
+      const TZA = "America/Argentina/Buenos_Aires";
+      const n0 = (await q("select notice_min from provider_settings where provider_id = $1", [sid]))[0].notice_min;
+      const first = (await q(`select d, to_char(s, 'HH24:MI') t, floor(extract(epoch from s - (now() at time zone '${TZA}')) / 60)::int m
+                              from generate_series(1, 2) d, lateral slot_starts($1, (now() at time zone '${TZA}')::date + d, 60) s order by s limit 1`, [sid]))[0];
+      if (!first || first.m + 30 > 2880) {
+        ok("AUD M-1: el aviso mínimo de varios días, igual en la app y en la base", false, "sin horarios mañana ni pasado: " + JSON.stringify(first));
+      } else {
+        const notice = first.m + 30;
+        await db.query("update provider_settings set notice_min = $2 where provider_id = $1", [sid, notice]);
+        await pv.reload(); await pv.waitForSelector(".sgroup", { timeout: 8000 }).catch(() => {}); await pv.waitForTimeout(500);
+        const pairs = [];
+        for (let d = 0; d <= 3; d++) {
+          const day = (await q(`select to_char((now() at time zone '${TZA}')::date + $1::int, 'YYYY-MM-DD') d`, [d]))[0].d;
+          const srv = (await q(`select to_char(s, 'HH24:MI') t from slot_starts($1, $2::date, 60) s
+                                 where s >= (now() at time zone '${TZA}') + make_interval(mins => $3) order by s`, [sid, day, notice])).map((r) => r.t);
+          const cli = await pv.evaluate(([pid, dd]) => slotsFor(pid, dd, 60).list.filter((x) => x.free).map((x) => x.time), [sid, day]);
+          pairs.push([day, srv, cli]);
+        }
+        const cut = pairs[first.d][1];
+        ok("AUD M-1: con un aviso de " + notice + " min, la app ofrece lo mismo que la base acepta (hoy y los 3 días que siguen)",
+           pairs.every(([, srv, cli]) => JSON.stringify(srv) === JSON.stringify(cli)) && !cut.includes(first.t), JSON.stringify(pairs));
+        await db.query("update provider_settings set notice_min = $2 where provider_id = $1", [sid, n0]);
+      }
+    }
     await db.query("update services set price = 12000 where name = 'Esmaltado semipermanente'");
     await pv.close();
   }
@@ -855,6 +902,36 @@ async function turnoConMargen(p) {
       ok("10/11: un turno de la app de un día que viene no ofrece «Asistió» y dice desde cuándo se marca", (await pg.locator(`[data-act=bDone][data-id="${a3.id}"]`).count()) === 0
          && /se marcan desde 12 horas antes del turno/.test(await pg.locator(".detail").innerText()));
     }
+    // 6/12 (D54): un turno pagado en un día que Sofía no trabaja (cambió los horarios después de que reservaron) no queda
+    // escondido detrás de «Cerrado»: la Agenda lo muestra marcado «Fuera de horario», con el aviso y la ficha
+    {
+      // el día de dentro de 2 días se cierra solo para esta prueba (se guardan sus horarios y se vuelven a poner al final),
+      // así no depende de qué día de la semana corra
+      const cerrado = (await q("select ((now() at time zone 'America/Argentina/Buenos_Aires')::date + 2)::text d"))[0].d;
+      const dowC = new Date(cerrado + "T12:00:00").getDay();
+      const horasC = await q("select shift, opens::text o, closes::text c from provider_hours where provider_id = $1 and dow = $2", [sv.provider_id, dowC]);
+      await q("delete from provider_hours where provider_id = $1 and dow = $2", [sv.provider_id, dowC]);
+      const [fh] = await q(`insert into bookings (provider_id, service_id, client_name, service_name, source, status, starts_at, ends_at, price, paid_mp, pay_method)
+        values ($1,$2,'Fuera Horario','Corte','app','confirmed',($3||' 10:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',($3||' 10:30')::timestamp at time zone 'America/Argentina/Buenos_Aires',10000,3000,'cash') returning id`,
+        [sv.provider_id, sv.id, cerrado]);
+      await pg.reload(); await wait(1500);
+      await pg.click("[data-btab=agenda]"); await wait(300);
+      await pg.evaluate((d) => { S.aday = d; S.sel = null; S.awk = null; render() }, cerrado); await wait(300);
+      const ev = pg.locator(`.ev[data-sel="${fh.id}"]`);
+      ok("D54: un turno pagado en un día que no trabaja se ve en la Agenda, marcado «Fuera de horario» (no solo «Cerrado»)",
+         (await ev.count()) === 1 && /Fuera de horario/.test(await ev.innerText()) && (await pg.locator(".ev.outh").count()) >= 1
+         && /Este día no trabajás, pero tenés (un turno|\d+ turnos)/.test(await pg.locator(".warnbox").first().innerText().catch(() => "")));
+      ok("D54: en la semana, ese día dice cuántos turnos tiene en vez de «Cerrado»",
+         /^\d+/.test(await pg.locator(`.wd[data-aday="${cerrado}"] small`).textContent().catch(() => "")) && !/Cerrado/.test(await pg.locator(`.wd[data-aday="${cerrado}"]`).innerText().catch(() => "")));
+      await pg.click(`.ev[data-sel="${fh.id}"]`); await pg.waitForSelector(".detail", { timeout: 8000 }).catch(() => {});
+      ok("D54: la ficha dice «Fuera de horario» y deja cancelarlo", /Fuera de horario/.test(await pg.locator(".detail").innerText().catch(() => ""))
+         && (await pg.locator(`.detail [data-act=bCancel][data-id="${fh.id}"]`).count()) === 1);
+      // se borra el turno y lo que dejó (el aviso «Nueva reserva» de la campanita y su email), para no tocar las pruebas de D25
+      await q("delete from provider_notices where kind = 'new_booking' and ref = $1", [String(fh.id)]);
+      await q("delete from push_outbox where booking_id = $1", [fh.id]).catch(() => {});
+      await q("delete from bookings where id = $1", [fh.id]);
+      for (const h of horasC) await q("insert into provider_hours (provider_id, dow, shift, opens, closes) values ($1,$2,$3,$4,$5)", [sv.provider_id, dowC, h.shift, h.o, h.c]);
+    }
     // C30 (V4 resto): antes de cerrar el día, lo pendiente: turnos de hoy sin marcar y cobros sin medio de pago (el
     // turno es a las 00:00 para que siempre haya empezado, corra a la hora que corra la prueba). Se cuentan los pendientes
     // que ya había (otro turno de hoy de esta prueba puede haber empezado). Sin esperas fijas: en el CI, la caja reabierta
@@ -1474,11 +1551,17 @@ async function turnoConMargen(p) {
   const rnew = (await q("select amount, reason, note, status from refunds where reason = 'admin'"))[0];
   ok("Bloque 1: Devolver crea la devolución (monto editable, nota) y el pago sale de Para revisar", defAmount > 0 && rnew && rnew.amount === 500 && rnew.note === "Pagó de más"
      && ["pending", "failed"].includes(rnew.status) && (await pg.locator(`[data-act=admResolveOpen][data-k=refundNew][data-id="${pov.id}"]`).count()) === 0);
-  // Bloque 2b: una cuenta de Mercado Pago con error en su llave aparece en Para revisar (prestador, cuenta, error, desde cuándo)
-  await db.query("select mp_account_error(a.id, 'No se pudo renovar la llave (400)', false) from mp_accounts a join providers p on p.id = a.provider_id where p.name like 'Sofía%' and a.status = 'active'");
+  // Bloque 2b: una cuenta de Mercado Pago con error en su llave aparece en Para revisar (prestador, cuenta, error, desde cuándo); sin el aviso al negocio (Etapa 1), que se prueba en test_cobros y avisos
+  await db.query("select mp_account_error(a.id, 'No se pudo renovar la llave (400)', false, false) from mp_accounts a join providers p on p.id = a.provider_id where p.name like 'Sofía%' and a.status = 'active'");
   await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => /Cuenta de Mercado Pago con error/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
   ok("2b: Para revisar muestra la cuenta con error: prestador, cuenta, error y desde cuándo", /Cuenta de Mercado Pago con error · Sofía/.test(await txt())
      && (await txt()).includes("No se pudo renovar la llave (400) · desde ") && /Cuenta n° \S+ · cobra las reservas/.test(await txt()));
+  // Etapa 1 (D60): la que cobraba se cayó y no hay otra conectada: «Profesional sin Mercado Pago»
+  await db.query("update mp_accounts set status = 'refunds_only', disconnected_at = now() where last_error = 'No se pudo renovar la llave (400)' and status = 'active'");
+  await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => /Profesional sin Mercado Pago/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
+  ok("Etapa 1: Para revisar muestra al profesional que se quedó sin Mercado Pago (no puede recibir reservas online)",
+     /Profesional sin Mercado Pago: se cortó la conexión · Sofía/.test(await txt()) && /no puede cobrar señas ni recibir reservas online/.test(await txt()));
+  await db.query("update mp_accounts set status = 'active', disconnected_at = null where last_error = 'No se pudo renovar la llave (400)'");
   await db.query("update mp_accounts set last_error = null where last_error = 'No se pudo renovar la llave (400)'");
   // Paso 1: avisos de Mercado Pago rechazados (por ejemplo, la clave de la firma mal) y un pago recuperado sin aviso
   await db.query("select mp_webhook_event('1999000111', p.id, null, 'bad_signature', 'la firma no coincide con MP_WEBHOOK_SECRET') from providers p where p.name like 'Sofía%'");
@@ -1754,6 +1837,8 @@ async function turnoConMargen(p) {
   await pg.goto(BASE + "/?mp_connected=0&mp_error=cuenta_tutiempo"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
   ok("MP: si no se conectó, vuelve al Perfil del panel y dice por qué (la cuenta es la de TuTiempo)", new URL(pg.url()).pathname === "/panel/perfil" && !pg.url().includes("mp_connected")
      && /esa cuenta de Mercado Pago es la de TuTiempo/.test(await txt()) && /Mercado Pago sin conectar/.test(await txt()));
+  await pg.goto(BASE + "/?mp_connected=0&mp_error=cuenta_en_uso"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
+  ok("Etapa 1: si la cuenta ya cobra en otro negocio, dice por qué", /ya cobra las señas de otro negocio en TuTiempo/.test(await txt()));
   await pg.goto(BASE + "/?mp_connected=0&mp_error=cualquiera"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
   ok("MP: un motivo desconocido muestra el aviso general (no el texto de la dirección)", /No pudimos conectar tu cuenta de Mercado Pago/.test(await txt()) && !/cualquiera/.test(await txt()));
   await Promise.all([pg.waitForURL(/mp_connected=1/, { timeout: 8000 }).catch(() => {}), pg.click("[data-act=mpConnect]")]); await wait(1500);
@@ -1761,6 +1846,15 @@ async function turnoConMargen(p) {
   ok("H23: reconectar la misma cuenta vuelve a cobrar con la misma fila", accRe && accRe.id === accBefore.id);
   ok("MP: al conectar vuelve al Perfil con Mercado Pago conectado y sin el aviso de error", new URL(pg.url()).pathname === "/panel/perfil"
      && /Mercado Pago conectado/.test(await txt()) && (await pg.locator(".mp-back").count()) === 0);
+  // Etapa 1 (D60): la renovación de la llave falla (todavía cobra): Perfil lo dice, con hasta cuándo sirve y el botón para reconectar
+  await db.query("select mp_account_error($1, 'No se pudo renovar la llave (500)', false, false)", [accRe.id]);
+  await pg.evaluate(async () => { await api.loadMine(); render() }); await pg.waitForSelector(".mp-health", { timeout: 8000 }).catch(() => {}); await wait(300);
+  ok("Etapa 1: Perfil avisa que no se pudo renovar la conexión, hasta cuándo sirve y ofrece volver a conectar",
+     /Mercado Pago conectado/.test(await txt()) && /No pudimos renovar la conexión con tu cuenta de Mercado Pago\. Sirve hasta el \d\d\/\d\d\/\d{4}/.test(await txt())
+     && (await pg.locator(".mpcobros [data-act=mpConnect]").count()) === 1);
+  await Promise.all([pg.waitForURL(/mp_connected=1/, { timeout: 8000 }).catch(() => {}), pg.click(".mpcobros [data-act=mpConnect]")]); await wait(1500);
+  ok("Etapa 1: al volver a conectar, el aviso se va", (await pg.locator(".mp-health").count()) === 0 && /Mercado Pago conectado/.test(await txt())
+     && (await q("select last_error from mp_accounts where id = $1", [accRe.id]))[0].last_error === null);
 
   // H21: en vivo no se descarta a nadie por cómo se llama (antes "Bruno F." quedaba afuera por parecer relleno de la demo)
   await db.query("insert into provider_clients (provider_id, name) values ($1, 'Bruno F.')", [sofi]);
@@ -2053,7 +2147,8 @@ async function turnoConMargen(p) {
     await db.query("update auth.users set encrypted_password = 'cliente12345', email_confirmed_at = coalesce(email_confirmed_at, now()) where email = 'ana@test.ar'");
     const anaId = (await q("select id from auth.users where email = 'ana@test.ar'"))[0].id;
     const login = async (page, email, pass) => {
-      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e");
+      // el arranque vuelve a dibujar al llegar datos (requireDni, refreshPush) y vacía el formulario: se escribe con la red quieta
+      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e"); await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
       await page.fill("#ai_e", email); await page.fill("#ai_p", pass); await page.click("#fLogin button[type=submit]"); await page.waitForTimeout(1500);
     };
     const ctxS = await b.newContext({ viewport: { width: 400, height: 900 } }); const ps = await ctxS.newPage(); ps.on("pageerror", (e) => errs.push(e.message));
@@ -2234,7 +2329,8 @@ async function turnoConMargen(p) {
     await db.query("insert into follows (user_id, provider_id) values ($1, $2) on conflict do nothing", [anaId, sofi.id]);
     const anaName = (await q("select name from provider_clients where provider_id = $1 and user_id = $2", [sofi.id, anaId]))[0].name;
     const login = async (page, email, pass) => {
-      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e");
+      // el arranque vuelve a dibujar al llegar datos (requireDni, refreshPush) y vacía el formulario: se escribe con la red quieta
+      await page.goto(BASE + "/ingresar"); await page.waitForSelector("#ai_e"); await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
       await page.fill("#ai_e", email); await page.fill("#ai_p", pass); await page.click("#fLogin button[type=submit]");
       await page.waitForFunction(() => !!S.user, null, { timeout: 10000 }).catch(() => {}); await page.waitForTimeout(800);
     };
@@ -2266,7 +2362,7 @@ async function turnoConMargen(p) {
     ok("D45: Bloqueados la muestra con «Desde el …» y «Desbloquear» (con su dirección)", new RegExp(anaName.replace(".", "\\.")).test(await ps.locator(".blist").innerText().catch(() => ""))
        && /Desde el \d{1,2}\/\d{1,2}/.test(await ps.locator(".blist").innerText()) && new URL(ps.url()).searchParams.get("ver") === "bloqueados");
     await ps.goto(BASE + "/panel/clientes?ver=seguidores"); await ps.waitForSelector(".ctabs"); await ps.waitForTimeout(500);
-    ok("D45: …sale de Seguidores y el link también está ahí", !/Ana/.test(await ps.locator(".folist").innerText().catch(() => ""))
+    ok("D45: …sale de Seguidores y el link también está ahí", ((await ps.locator(".folist").count()) === 0 || !/Ana/.test(await ps.locator(".folist").innerText()))
        && /Bloqueados · 1/.test(await ps.locator(".blk-link").innerText().catch(() => "")));
     // lo que ve Ana (sin decirle que la bloquearon)
     await login(pa, "ana@test.ar", "cliente12345");

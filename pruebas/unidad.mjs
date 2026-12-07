@@ -176,6 +176,26 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("íconos: la interfaz no usa emojis (ic() de src/lib/iconos.js)", found.length === 0, found.slice(0, 8).join(" · "));
 }
 
+// AUD-DA-13 (D59): a la lista de espera no le llega ningún aviso cuando se libera un turno; ningún texto de la interfaz
+// lo promete (ni al cliente al anotarse, ni al profesional al cancelar)
+{
+  const PROMISE = /(te avisamos|avisame|avisarme|avisamos a)[^"`]*(libera|lista de espera)|(libera|lista de espera)[^"`]*(te avisamos|avisamos a)/i;
+  const found = [];
+  const scan = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (fs.statSync(full).isDirectory()) { if (name !== "demo") scan(full); }
+      else if (/\.js$/.test(name)) fs.readFileSync(full, "utf8").split("\n").forEach((line, i) => {
+        const code = line.trim().startsWith("//") ? "" : line.replace(/\/\/ .*$/, "");
+        if (PROMISE.test(code)) found.push(`${path.relative(ROOT, full)}:${i + 1}`);
+      });
+    }
+  };
+  scan(path.join(ROOT, "src"));
+  ok("lista de espera: ningún texto promete un aviso que no existe (D59)", found.length === 0, found.join(" · "));
+  ok("lista de espera: el detector reconoce el texto viejo", PROMISE.test("Listo. Si se libera un turno ese día, te avisamos con una notificación.") && PROMISE.test("Avisame si se libera un turno") && PROMISE.test("Avisamos a 2 personas en lista de espera."));
+}
+
 // 10/11 · los rubros vuelven a sus emojis de antes del #55 (lo demás sigue con ic())
 {
   const { CATS } = await import("../src/lib/rubros.js");
@@ -254,6 +274,27 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("avisos bloqueados (iPhone): si no aparece, volver a agregarla a inicio", /no aparece/.test(pushIosReinstall(IPHONE)) && /Agregar a inicio/.test(pushIosReinstall(IPHONE)));
   ok("avisos bloqueados (iPad con la vista de compu): como el iPhone", /TuTiempo/.test(pushAllowWhere("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "MacIntel", 5)));
   ok("avisos bloqueados (Android y compu): el candado, sin lo del iPhone", /candado/.test(pushAllowWhere(ANDROID, "Linux", 5)) && /candado/.test(pushAllowWhere(PC, "Win32", 0)) && pushIosReinstall(ANDROID, "Linux", 5) === "" && pushIosReinstall(PC, "Win32", 0) === "");
+}
+
+{
+  // AUD M-1: el aviso mínimo con la misma cuenta que book_slot (t >= now() + notice_min), también para otros días
+  const { noticeOk } = await import("../src/lib/aviso-minimo.js");
+  const now = new Date("2026-10-21T15:00:30");
+  ok("aviso mínimo: hoy, 60 min (16:00 no llega por 30 s, 16:01 sí)", !noticeOk("2026-10-21", "16:00", 60, now) && noticeOk("2026-10-21", "16:01", 60, now));
+  ok("aviso mínimo: 24 h también corta mañana (15:00 no, 15:01 sí)", !noticeOk("2026-10-22", "15:00", 1440, now) && noticeOk("2026-10-22", "15:01", 1440, now));
+  ok("aviso mínimo: sin aviso, lo que ya empezó no; lo que viene sí", !noticeOk("2026-10-21", "15:00", 0, now) && noticeOk("2026-10-21", "15:01", 0, now) && noticeOk("2026-10-21", "15:01", null, now));
+  ok("aviso mínimo: el borde exacto cuenta (como t >= now() + aviso)", noticeOk("2026-10-21", "16:00", 60, new Date("2026-10-21T15:00:00")));
+  // E-19: preguntas previas del rubro: qué viaja a book_slot y qué ve el profesional
+  const { cleanIntake, intakeAlerts, intakeQuestions, intakeRows } = await import("../src/lib/preguntas.js");
+  ok("preguntas: cada rubro trae las suyas (uñas: forma, largo, diseño)", intakeQuestions("u").map(([k]) => k).join() === "forma,largo,diseno" && intakeQuestions("zz").length === 0);
+  ok("preguntas: viaja solo lo del rubro, con una opción válida y texto de hasta 200",
+     JSON.stringify(cleanIntake("u", { forma: "Almendra", largo: "Larguísimo", diseno: "  francesita " + "x".repeat(300), otra: "y", estilo: "Fade" }))
+       === JSON.stringify({ forma: "Almendra", diseno: ("francesita " + "x".repeat(300)).slice(0, 200) }));
+  ok("preguntas: sin respuestas, nada", JSON.stringify(cleanIntake("u", {})) === "{}" && JSON.stringify(cleanIntake("u", null)) === "{}" && JSON.stringify(cleanIntake("u", { forma: 3 })) === "{}");
+  ok("preguntas: el profesional ve pregunta y respuesta en el orden del rubro (y lo desconocido con su clave)",
+     JSON.stringify(intakeRows("u", { diseno: "francesita", forma: "Coffin", vieja: "dato" })) === JSON.stringify([["Forma", "Coffin"], ["¿Qué diseño o color querés?", "francesita"], ["vieja", "dato"]])
+     && intakeRows("u", null).length === 0 && intakeRows("u", { forma: "  " }).length === 0);
+  ok("preguntas: los avisos al profesional (alergia al tinte, embarazo)", intakeAlerts("p", { alergia: "Sí" }).length === 1 && intakeAlerts("m", { embarazo: "Sí" })[0].startsWith("Embarazada") && intakeAlerts("u", { forma: "Coffin" }).length === 0);
 }
 
 console.log(F ? `${F} FALLAS` : "TODO OK");

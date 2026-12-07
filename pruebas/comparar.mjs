@@ -17,7 +17,10 @@ import { levantar } from "./entorno_e2e.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REF = "1368349";
-const AHORA = new Date(process.env.TT_AHORA || "2026-10-21T15:00:00-03:00");
+// AUD M-1 (6/12, cambio a propósito): el aviso mínimo se cuenta como en la base (src/lib/aviso-minimo.js): un turno que
+// empieza justo cuando termina el aviso ya se puede reservar (antes no). Con el reloj clavado en el minuto exacto las dos
+// versiones difieren solo en ese turno; 30 s después ninguna lo ofrece y el resto se compara igual.
+const AHORA = new Date(process.env.TT_AHORA || "2026-10-21T15:00:30-03:00");
 const SALIDA = path.join(ROOT, ".build", "comparar");
 let fallas = 0;
 const linea = (ok, msg) => { if (!ok) fallas++; console.log((ok ? "OK   " : "FAIL ") + msg); };
@@ -89,6 +92,9 @@ async function pagina(browser, { relojFijo }) {
 // recuadro fijos; el resto de la pantalla se compara igual, texto y píxeles.
 async function normalizar(page) {
   await page.evaluate(() => {
+    // Etapa 1 (6/12, cambio a propósito): las preguntas previas del rubro vuelven a la confirmación (src/lib/preguntas.js;
+    // la versión de referencia no las tenía). Se saca el recuadro y el resto se compara igual; lo nuevo lo prueba e2e.js (E-19)
+    document.querySelectorAll("#app .panel.intake").forEach((el) => el.remove());
     // 4/11 (íconos propios, cambio a propósito): los emojis de la interfaz pasaron a ser íconos SVG (src/lib/iconos.js).
     // En las dos versiones, cada emoji de esa lista y cada svg.ic pasan a ser el mismo carácter (■), con el tamaño de
     // letra de donde están; los lugares que cambiaron de forma por el ícono (el círculo arriba de una pantalla, la lupa

@@ -15,6 +15,7 @@ import { restEditor, restSummary } from "./resto.js";
 import { cajaClosed, doneActions } from "./deshacer.js";
 import { dayState } from "./finanzas.js";
 import { ic } from "../../ui/iconos.js";
+import { intakeAlerts, intakeRows } from "../../lib/preguntas.js";
 import { followersBlockedNote, provActive } from "../../lib/alta.js";
 
 // V4b · "Cargar diferencia": al marcar "Asistió", cómo te pagó el resto (uno o dos medios). Si ya lo anotaste, el resumen
@@ -48,6 +49,17 @@ function doneRest(item) {
 // color del rubro: la reserva paga), agendado por vos (blanco con borde), sin turno (verde), bloqueado (rayado rojo)
 const KIND_IC = { app: "celu", man: "editar", walk: "caminar", blk: "bloquear" };
 const LEGEND = [["app", "Por la app"], ["man", "Agendado"], ["walk", "Sin turno"], ["blk", "Bloqueado"], ["brk", "No trabajás"], ["gap", "Libre"]];
+
+// 6/12 (D54): un turno (de la app o agendado) que no entra entero en el horario de ese día, o que cae en un día que no
+// trabajás. Los bloqueos y los cobros sin turno no cuentan
+export function outOfHours(item, rngs) {
+  if (item.type === "block" || item.type === "walk" || !item.date && !rngs) {
+    return false;
+  }
+  const list = rngs || ranges(cfg(ME()), new Date(item.date + "T12:00:00").getDay());
+  const start = toMin(item.time);
+  return !list.some(([from, to]) => start >= from && start + item.dur <= to);
+}
 
 export function vBAgendaT() {
   const days = [];
@@ -105,8 +117,9 @@ export function vBAgendaT() {
       const occ = occupancy(date);
       const count = busy(ME(), date).filter((item) => item.type !== "block").length;
       // 10/11: un feriado cerrado sin turnos dice «Feriado»
-      const label = occ == null ? "Cerrado" : !count && holidayClosed(ME(), date) ? "Feriado" : count + '<span class="sm-l"> turno' + (count === 1 ? "" : "s") + "</span>";
-      return `<button class="wd ${occ == null ? "closed" : ""} ${date === TODAY() ? "today" : ""}" data-aday="${date}" aria-selected="${day === date}"><span>${DOW[jsDate.getDay()]}</span><b>${jsDate.getDate()}</b><i class="av-bar occ"><i style="width:${occ || 0}%"></i></i><small>${label}</small></button>`;
+      // 6/12: un día cerrado con turnos dice cuántos (un turno pagado nunca queda escondido detrás de «Cerrado»)
+      const label = occ == null ? (count ? count + '<span class="sm-l"> turno' + (count === 1 ? "" : "s") + "</span>" : "Cerrado") : !count && holidayClosed(ME(), date) ? "Feriado" : count + '<span class="sm-l"> turno' + (count === 1 ? "" : "s") + "</span>";
+      return `<button class="wd ${occ == null ? "closed" : ""} ${occ == null && count ? "outh" : ""} ${date === TODAY() ? "today" : ""}" data-aday="${date}" aria-selected="${day === date}"><span>${DOW[jsDate.getDay()]}</span><b>${jsDate.getDate()}</b><i class="av-bar occ"><i style="width:${occ || 0}%"></i></i><small>${label}</small></button>`;
     })
     .join("")}</div>`;
   const bookings = items.filter((item) => item.type !== "block");
@@ -118,13 +131,19 @@ export function vBAgendaT() {
     S.walk.reduce((sum, walk) => (day === TODAY() ? sum + walk.precio : sum), 0);
   const selected = items.find((item) => String(item.id) === String(S.sel));
   const rngs = ranges(conf, dow);
-  if (!rngs.length) {
+  // 6/12 (D54): un turno que quedó en un día que no trabajás (cambiaste los horarios después de que reservaron) se sigue
+  // viendo, marcado «Fuera de horario». Sin turnos, el día cerrado es solo el aviso
+  if (!rngs.length && !bookings.length) {
     return `${weekNav}<div class="panel" style="text-align:center"><b>${esc(longLabel(day))}</b><p class="note">Cerrado. Podés abrir este día desde Horarios.</p></div>`;
   }
   const starts = items.map((item) => toMin(item.time));
   const ends = items.map((item) => toMin(item.time) + item.dur);
-  const top = Math.floor(Math.min(rngs[0][0], ...starts) / 60) * 60;
-  const bottom = Math.ceil(Math.max(rngs[rngs.length - 1][1], ...ends) / 60) * 60;
+  const top = Math.floor(Math.min(...(rngs.length ? [rngs[0][0]] : []), ...starts) / 60) * 60;
+  const bottom = Math.ceil(Math.max(...(rngs.length ? [rngs[rngs.length - 1][1]] : []), ...ends) / 60) * 60;
+  const outCount = bookings.filter((item) => outOfHours(item, rngs)).length;
+  const outHtml = outCount
+    ? `<div class="panel warnbox outhbox"><b>${ic("horarios")} ${rngs.length ? `${outCount === 1 ? "Un turno queda" : `${outCount} turnos quedan`} fuera de tu horario` : `Este día no trabajás, pero tenés ${outCount === 1 ? "un turno" : `${outCount} turnos`}`}</b><p class="note" style="text-align:left;margin:4px 0 0">${outCount === 1 ? "Sigue en pie: atendelo o cancelalo" : "Siguen en pie: atendelos o cancelalos"} (si reservó por la app, se le devuelve la seña).${rngs.length ? "" : " Podés abrir este día desde Horarios."}</p></div>`
+    : "";
   // alto en píxeles de un minuto en la línea de tiempo
   const pxPerMin = 1.6;
   const height = (bottom - top) * pxPerMin;
@@ -149,8 +168,8 @@ export function vBAgendaT() {
       lastEnd = Math.max(lastEnd, start + item.dur);
       const topPx = (start - top) * pxPerMin;
       const heightPx = Math.max(item.dur * pxPerMin, 30);
-      return `<button class="ev ${kindClass(item)} ${item.status === "done" ? "done" : ""} ${item.status === "noshow" ? "ns" : ""} ${String(S.sel) === String(item.id) ? "sel" : ""} ${col ? "c2" : ""}" style="top:${topPx}px;height:${heightPx}px" data-sel="${item.id}">
-      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
+      return `<button class="ev ${kindClass(item)} ${outOfHours(item, rngs) ? "outh" : ""} ${item.status === "done" ? "done" : ""} ${item.status === "noshow" ? "ns" : ""} ${String(S.sel) === String(item.id) ? "sel" : ""} ${col ? "c2" : ""}" style="top:${topPx}px;height:${heightPx}px" data-sel="${item.id}">
+      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}${outOfHours(item, rngs) ? '<span class="ev-out">Fuera de horario</span>' : ""}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
       <span class="ev-ic">${item.att ? "✓" : ""}${item.late ? ic("horarios") : ""}${item.status === "done" ? ic("ok") : ""}${item.status === "noshow" ? "✕" : ""}${item.disc ? "%" : ""}</span></button>`;
     })
     .join("");
@@ -192,8 +211,9 @@ export function vBAgendaT() {
     ? `<div class="panel warnbox holday"><b>${ic("agenda")} Feriado${holiday.name ? ` · ${esc(holiday.name)}` : ""}: tu agenda está cerrada</b><p class="note" style="text-align:left;margin:4px 0 8px">Nadie te puede reservar este día. ${kept ? `${esc(holidayBookingsNote(kept))}: si no vas a trabajar, avisales y cancelalos (con devolución).` : "Si vas a trabajar, abrilo."}</p><button type="button" class="btn btn-pri btn-sm" data-act="holOpen" data-d="${esc(day)}">Voy a trabajar este día</button></div>`
     : "";
   return `${weekNav}${holidayHtml}
-  <div class="stats2"><div><b>${bookings.length}</b><span>Turnos</span></div><div><b>${occupancy(day)}%</b><span>Ocupación</span></div><div><b>${money(income)}</b><span>Ingreso estimado</span></div></div>
-  <div class="panel tl-panel"><div class="tl-top"><b>${esc(longLabel(day))}</b><span class="hint">${rangesTxt(rngs)}${hh ? ` · ${ic("ofertaflash")} Happy hour ${esc(conf.happy.from)}–${esc(conf.happy.to)} (−${conf.happy.pct}%)` : ""}</span></div>
+${outHtml}
+  <div class="stats2"><div><b>${bookings.length}</b><span>Turnos</span></div><div><b>${rngs.length ? occupancy(day) + "%" : "—"}</b><span>Ocupación</span></div><div><b>${money(income)}</b><span>Ingreso estimado</span></div></div>
+  <div class="panel tl-panel"><div class="tl-top"><b>${esc(longLabel(day))}</b><span class="hint">${rngs.length ? rangesTxt(rngs) : "Cerrado"}${hh ? ` · ${ic("ofertaflash")} Happy hour ${esc(conf.happy.from)}–${esc(conf.happy.to)} (−${conf.happy.pct}%)` : ""}</span></div>
    <div class="tl-leg">${LEGEND.map(([k, label]) => `<span class="lgi ${k}">${KIND_IC[k] ? ic(KIND_IC[k]) : ""}${label}</span>`).join("")}</div>
    <div class="tl" style="height:${height}px">${hourLines.join("")}${hhHtml}${breakHtml}${gapHtml}${events}${nowLine}</div>
    <p class="note">Tocá un turno para ver el detalle. ${active ? `En los huecos libres, “Ofrecer” avisa a tus ${store.COMM.followers} seguidores.` : esc(followersBlockedNote())}</p></div>
@@ -203,6 +223,15 @@ export function vBAgendaT() {
   // C21 (V3): "Cargar servicio sin turno" salió de la Agenda: queda en Finanzas → Caja del día
 }
 // detalle de lo elegido en la agenda: cliente, historial, montos y acciones
+// E-19: las respuestas del cliente a las preguntas previas del rubro, con los avisos que corresponden
+function intakeDetail(item) {
+  const rows = item.type === "block" || item.type === "walk" ? [] : intakeRows(item.cat, item.intake);
+  if (!rows.length) {
+    return "";
+  }
+  const alerts = intakeAlerts(item.cat, item.intake);
+  return `<div class="iqbox"><p class="lbl" style="margin:10px 0 0">Respuestas del cliente</p><dl class="kv iqkv">${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>${alerts.map((alert) => `<p class="alert" style="margin-top:8px">${ic("aviso")} ${esc(alert)}</p>`).join("")}</div>`;
+}
 function detailCard(item) {
   const isBooking = typeof item.id == "number";
   const stats = item.cliente ? cli(item.cliente) : null;
@@ -215,7 +244,8 @@ function detailCard(item) {
           ? `${ic("editar")} Agendado por vos`
           : `${ic("celu")} Reservó por TuTiempo`;
   return `<div class="panel detail"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><div><b style="font-size:17px">${esc(item.time)} · ${esc(item.cliente || "Horario bloqueado")}</b><div class="hint">${isDayBlock(item) ? `${ic("descanso")} ${esc(item.svc.replace(/^🏖️\s*/, ""))}` : esc(item.svc || "")}${(item.addons || []).length ? " + " + (item.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""}</div></div><button class="xbtn" data-act="selClose" aria-label="Cerrar">✕</button></div>
-   <div class="chips" style="justify-content:flex-start;margin-top:8px"><span class="chip gray">${origin}</span>${item.cliente && item.type !== "block" && item.type !== "walk" ? relBadge(item.cliente) : ""}${item.type === "local" && item.status === "confirmed" ? '<span class="chip ok">✓ Confirmado</span>' : ""}${item.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : item.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio de sellos (gratis)</span>` : ""}${item.late ? `<span class="chip">${ic("horarios")} Llega ${item.late} min tarde</span>` : ""}${item.disc ? `<span class="chip ok">Happy hour −${item.disc}%</span>` : ""}</div>
+   <div class="chips" style="justify-content:flex-start;margin-top:8px"><span class="chip gray">${origin}</span>${outOfHours(item) ? `<span class="chip warnc">${ic("horarios")} Fuera de horario</span>` : ""}${item.cliente && item.type !== "block" && item.type !== "walk" ? relBadge(item.cliente) : ""}${item.type === "local" && item.status === "confirmed" ? '<span class="chip ok">✓ Confirmado</span>' : ""}${item.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : item.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio de sellos (gratis)</span>` : ""}${item.late ? `<span class="chip">${ic("horarios")} Llega ${item.late} min tarde</span>` : ""}${item.disc ? `<span class="chip ok">Happy hour −${item.disc}%</span>` : ""}</div>
+   ${intakeDetail(item)}
    ${stats && item.type !== "block" && item.type !== "walk" ? `<p class="note" style="text-align:left;margin:8px 0 0">Historial: ${stats.v} turno${stats.v === 1 ? "" : "s"} · ${stats.n} falta${stats.n === 1 ? "" : "s"}</p>` : ""}
    ${item.cliente && store.CLIENTS[item.cliente] && item.type !== "block" && item.type !== "walk" ? `<button class="lnk" style="font-size:13px;margin-top:6px" data-cli="${esc(item.cliente)}">Ver cliente →</button>` : ""}
    ${item.price ? `<div class="sum" style="margin-top:10px"><div><span>Precio</span><span>${money(item.price)}</span></div><div><span>Seña pagada (Mercado Pago)</span><span>${money(item.paid || 0)}</span></div>${item.price > (item.paid || 0) ? `<div class="tot"><span>A cobrar en el local${item.pay === "cash" ? " (efectivo)" : item.src === "app" ? " (Mercado Pago)" : ""}</span><span>${money(item.price - (item.paid || 0))}</span></div>` : ""}</div>` : ""}

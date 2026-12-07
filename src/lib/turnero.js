@@ -1,6 +1,7 @@
 import { LIVE } from "../config.js";
 import { esc } from "./dom.js";
 import { NOW, TODAY, addDays, dayLabel, dkey, fromMin, toMin } from "./fechas.js";
+import { noticeOk } from "./aviso-minimo.js";
 import { ME, pr } from "./prestadores.js";
 import { closedHolidayOn } from "./feriados.js";
 import { S } from "../state.js";
@@ -215,7 +216,9 @@ export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda) {
         start = Math.max(start + 1, ...clash.map(endOf));
         continue;
       }
-      if (!(date === TODAY() && start <= nowMin + conf.notice)) {
+      // el cliente: aviso mínimo como la base (noticeOk). El profesional que agenda a mano: lo de hoy que ya pasó o
+      // empieza dentro del aviso queda afuera, como siempre (la base no le pide aviso)
+      if (ownAgenda ? !(date === TODAY() && start <= nowMin + conf.notice) : noticeOk(date, fromMin(start), conf.notice, now)) {
         list.push({
           time: fromMin(start),
           free: true,
@@ -255,13 +258,13 @@ export function seriesDates(date, weeks, count) {
   }
   return dates;
 }
-// Se liberó un horario: saca de la lista de espera a los de ese día y avisa.
+// Se liberó un horario: saca de la lista de espera a los de ese día (sin aviso a nadie, AUD-DA-13).
 export function freed(booking) {
   const waiting = store.WAIT.filter((entry) => entry.pid == booking.pid && entry.date === booking.date);
   if (waiting.length) {
     store.WAIT = store.WAIT.filter((entry) => entry.pid != booking.pid || entry.date !== booking.date);
     notif(
-      `<span class="mp" style="background:var(--ok)">${ic("campana")}</span><div><b>Se liberó un turno</b><br><span class="hint">${esc(pr(booking.pid).name)} · ${esc(dayLabel(booking.date))} ${booking.time}. Avisamos a quienes estaban en lista de espera.</span></div>`,
+      `<span class="mp" style="background:var(--ok)">${ic("campana")}</span><div><b>Se liberó un turno</b><br><span class="hint">${esc(pr(booking.pid).name)} · ${esc(dayLabel(booking.date))} ${booking.time}. El horario vuelve a estar disponible.</span></div>`,
     );
   }
   return waiting.length;

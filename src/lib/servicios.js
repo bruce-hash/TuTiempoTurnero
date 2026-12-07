@@ -144,28 +144,3 @@ function dueRetouches() {
   return due;
 }
 export const PREP = (cat, svc) => (svc ? svcMeta(svc).note : "");
-// Avisos para el prestador según las respuestas previas del cliente.
-function intakeAlerts(cat, answers) {
-  const alerts = [];
-  if (answers) {
-    if (cat === "l" && answers.primera === "Sí") {
-      alerts.push("Primera vez: hacé la prueba de alergia al adhesivo");
-    }
-    if (cat === "m" && answers.embarazo === "Sí") {
-      alerts.push("Embarazada: adaptá posición y técnica");
-    }
-    if (cat === "d" && answers.sol === "Sí") {
-      alerts.push("Tomó sol hace poco: no hacer láser");
-    }
-    if (cat === "d" && answers.medica && answers.medica !== "No") {
-      alerts.push("Revisar medicación antes del láser");
-    }
-    if (cat === "p" && answers.alergia === "Sí") {
-      alerts.push("Alergia a tintes: hacer prueba de mechón 48 h antes");
-    }
-    if (cat === "l" && answers.sensible === "Sí") {
-      alerts.push("Ojos sensibles: usar adhesivo para piel sensible");
-    }
-  }
-  return alerts;
-}

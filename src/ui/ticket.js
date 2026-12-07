@@ -26,7 +26,7 @@ export function ticket(pending) {
   }
   if (pending.a === "lista") {
     return `<div class="tk" data-ticket="lista"><div class="tk-stub"><small>${day(pending.day)}</small><b>${dm(pending.day)}</b><span>${ic("campana")}</span></div>
-     <div class="tk-info"><b>Avisarme si se libera un turno</b><span>${where}</span><em>Al ingresar queda anotado</em></div></div>`;
+     <div class="tk-info"><b>Lista de espera</b><span>${where}</span><em>Al ingresar queda anotado</em></div></div>`;
   }
   return `<div class="tk slim" data-ticket="seguir"><div class="tk-stub"><b>＋</b></div>
    <div class="tk-info"><b>Seguir a ${esc(prov.name)}</b><span>${esc(catInfo(seg).one)}${prov.addr ? " · " + esc(prov.addr) : ""}</span><em>Al ingresar queda hecho</em></div></div>`;
