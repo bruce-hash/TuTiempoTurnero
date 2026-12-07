@@ -451,3 +451,12 @@ previsto: el 🏖️ del local cubre el día menos lo ya atendido (como ya hace 
 **Arreglo (7/12):** `20261207233000_cerrar_con_atendidos.sql`: el 🏖️ del local cubre el día menos lo que sigue ocupado
 (lo atendido), en partes; `bookings_block_reopen` ya esperaba a que no quede ninguna parte ese día. La demo hace lo mismo
 y «Próximos días bloqueados» cuenta días, no partes. Pruebas en `test_empleados.py` (fallan sin el arreglo).
+
+### H40 · Arreglos de Mercado Pago antes de las cuentas secundarias (R-D1, R-Q1, R-T3; cerrados el 7/12, D69)
+- **R-D1** (alta): la limpieza de llaves (`purge_mp_accounts`) no borra la de una cuenta con un cobro que `mp-reconcile`
+  todavía consulta (`mp_checkouts` sin cerrar, hasta 3 días), ni, si el cobro es viejo y no dice la cuenta, la de una cuenta
+  del mismo negocio. Migración `20261207230000_mp_purga_cobros_abiertos.sql`; prueba en `test_cobros.py`.
+- **R-Q1** (media): `mp-reconcile` sigue preguntando con las otras cuentas del negocio hasta encontrar el pago (antes paraba
+  en la primera que respondía, aunque no lo tuviera). Prueba en `pruebas/funciones/funciones.ts`.
+- **R-T3** (baja-media): `mp-refunds` renueva primero las llaves que cobran y las que vencen antes, hasta 60 por corrida, y
+  deja afuera las de solo devoluciones que ya vencieron con un error (su refresh_token no sirve). Prueba en `funciones.ts`.
