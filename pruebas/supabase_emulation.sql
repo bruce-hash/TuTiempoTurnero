@@ -25,6 +25,9 @@ create table if not exists auth.users(
   raw_user_meta_data jsonb default '{}'::jsonb,
   created_at timestamptz default now()
 );
+-- D62: las cuentas de prueba nacen con 30 días (no son «cuentas nuevas» para el tope de reservas sin pagar, que si no
+-- frenaría las pruebas de reservas); las pruebas de D62 crean cuentas nuevas a propósito (created_at = now())
+alter table auth.users alter column created_at set default now() - interval '30 days';
 -- como Supabase: fecha en que se confirmó el email (Bloque 3: solo se manda email a direcciones confirmadas)
 alter table auth.users add column if not exists email_confirmed_at timestamptz;
 create or replace function auth.jwt() returns jsonb language sql stable as $$

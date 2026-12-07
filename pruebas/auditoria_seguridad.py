@@ -220,6 +220,7 @@ per_account = []
 days = sorted({next_weekday(n) for n in range(3, 12)})[:3]   # tres días hábiles distintos
 for i in range(3):
     u = mkuser(f"acapara{i}@test.ar", "Acaparador")
+    q("update auth.users set created_at = now() where id = %s", (u,))   # cuentas recién creadas (las de prueba nacen con 30 días)
     mine = 0
     for j in range(6):
         t = dt.datetime.combine(days[i], dt.time(15, 0), TZ) + dt.timedelta(minutes=30 * j)
@@ -228,6 +229,7 @@ for i in range(3):
             mine += 1
     per_account.append(mine)
 ok("una cuenta no tiene más de 5 reservas sin pagar a la vez (too_many_holds)", max(per_account) <= 5)
+ok("D62: las cuentas nuevas no tienen más de 3 reservas sin pagar a la vez en un negocio", held <= 3)
 finding("S04", f"3 cuentas nuevas bloquean {held} horarios de 30 min sin pagar (10 minutos cada vez, renovables)", held >= 15)
 
 print("\n# 7. Dinero: el cliente no elige montos")
