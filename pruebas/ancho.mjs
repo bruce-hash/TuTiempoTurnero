@@ -199,6 +199,32 @@ for (const [name, viewport] of WIDTHS) {
   await page.click("[data-act=eqOwn][data-v='1']");
   await check("panel · perfil · equipo · horario propio");
   await page.click("[data-act=eqCancel]");
+  // 3b-2: con una persona más, la Agenda por integrante (Todos y una), agendar con «Lo atiende», bloquear «Para» y pasar el turno
+  await page.click("[data-act=eqAdd]");
+  await page.fill("#eqn", "Lucía Fernández de la Torre");
+  await page.fill("#eqmy", "Mariana Gómez Etcheverry");
+  await page.click("#fEquipo [type=submit]");
+  await wait(300);
+  await page.click("[data-btab=agenda]");
+  await check("panel · agenda · equipo · todos");
+  await page.click(".agstaff button >> nth=2");
+  await check("panel · agenda · equipo · una persona");
+  await page.click("[data-act=manOpen]");
+  await check("panel · agenda · equipo · agendar");
+  await page.click("[data-act=manClose]");
+  await page.click("[data-act=blockOpen]");
+  await check("panel · agenda · equipo · bloquear");
+  await page.click("[data-act=blockClose]");
+  await page.click(".agstaff button >> nth=0");
+  if (await page.locator(".ev.app, .ev.man").count()) {
+    await page.click(".ev.app, .ev.man >> nth=0");
+    if (await page.locator("[data-act=reasOpen]").count()) {
+      await page.click("[data-act=reasOpen]");
+      await check("panel · agenda · equipo · pasar el turno");
+    }
+  }
+  await page.click("[data-btab=horarios]");
+  await check("panel · horarios · equipo · bloquear días");
   // 4/11 · Bloque 3: Clientes → Seguidores, con "Ofrecer" abierto
   await page.click("[data-btab=clientes]");
   await page.click("[data-act=ctab][data-t=seguidores]");

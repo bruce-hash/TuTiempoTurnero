@@ -133,6 +133,13 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `src/actions/prestador-equipo.js`): alta, nombre tal como lo carga la dueña, servicios, horario propio (los mismos campos
     que Horarios), «No atiendo» / dar de baja (con turnos por delante, los muestra y no deja) y volver a activar; la primera
     vez, «¿Vos también atendés?» con su nombre. Los turnos del panel y los ocupados públicos traen `staff`.
+    Parte 2 (Agenda): carriles en `equipo.js` (`laneOf`: un bloqueo sin integrante es de todo el local; `inLane`, `soleStaff`);
+    `slotsFor(…, staff)`, `busyLane` y `freeGaps(day, pid, staff)` hacen la cuenta de `staff_slot_starts` para una persona.
+    Con equipo, la Agenda es de «Todos» o de una persona (`S.astaff`; los huecos y «Ofrecer» solo con una elegida);
+    agendar a mano elige «Lo atiende» (de los que hacen el servicio; arranca con la de la Agenda, D68 (14)), el bloqueo de
+    horario y el de días van «Para» todo el negocio o una persona (`block_days` con `p_staff`: si tiene turnos esos días,
+    primero se pasan o se cancelan) y «Pasárselo a otra persona del equipo» en el detalle (`booking_reassign`). Las ofertas
+    llevan su integrante (`offer_slot` con `p_staff`; la clave de lo ofrecido también).
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

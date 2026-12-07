@@ -9,15 +9,16 @@ import { toast } from "../ui/toast.js";
 // 4/11 · Bloque 3: ofrecer un hueco libre (day "AAAA-MM-DD", from y to "HH:MM"). Sin user, a todos los seguidores
 // (Agenda → "Ofrecer"); con user, a ese seguidor (Clientes → Seguidores → "Ofrecer turno"). Les llega un aviso en la app y
 // un push con el horario y "Reservar". La base controla que siga libre y los límites (offer_slot); si falla, saved() avisa.
-export async function sendOffer(day, from, to, user, name) {
-  const key = day + "|" + from;
+// F1: staff, de quién es el hueco (con equipo, una oferta es siempre de alguien)
+export async function sendOffer(day, from, to, user, name, staff) {
+  const key = day + "|" + from + (staff == null ? "" : "|" + staff);
   if (!user && !(store.COMM.followers > 0)) {
     toast("Todavía no tenés seguidores: compartí tu perfil para que te sigan y les llegue lo que ofrecés.");
     return false;
   }
   let res;
   try {
-    res = await api.m.offerSlot(day, from, to, user || null);
+    res = await api.m.offerSlot(day, from, to, user || null, staff);
   } catch {
     return false; // saved() ya avisó por qué
   }

@@ -217,6 +217,9 @@ registerClick("mpDescOk", (ev, el, act) => {
 // avisos de cobros del panel: "Entendido" los marca leídos
 registerChange("msv", (ev) => {
   S.manSvc = +ev.target.value;
+  if ($("#mst")) {
+    S.manStaff = +$("#mst").value;
+  }
   const client = $("#mcl").value;
   const tel = $("#mtel").value;
   render();

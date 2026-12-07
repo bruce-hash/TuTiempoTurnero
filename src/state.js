@@ -109,6 +109,13 @@ export const fresh = () => ({
   bAsk: null,
   manOpen: false,
   manSvc: 0,
+  // F1 · Empleados (3b-2): el integrante elegido en la Agenda (null: todos), en el turno a mano, el bloqueo de
+  // horario y el de días (null: todo el negocio), y el turno que se está pasando a otra persona
+  astaff: null,
+  manStaff: null,
+  bkStaff: null,
+  dbStaff: null,
+  reasOpen: null,
   newT: 0,
   hErr: null,
   walk: [],
