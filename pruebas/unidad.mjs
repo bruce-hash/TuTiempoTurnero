@@ -277,6 +277,13 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
 }
 
 {
+  // AUD M-1: el aviso mínimo con la misma cuenta que book_slot (t >= now() + notice_min), también para otros días
+  const { noticeOk } = await import("../src/lib/aviso-minimo.js");
+  const now = new Date("2026-10-21T15:00:30");
+  ok("aviso mínimo: hoy, 60 min (16:00 no llega por 30 s, 16:01 sí)", !noticeOk("2026-10-21", "16:00", 60, now) && noticeOk("2026-10-21", "16:01", 60, now));
+  ok("aviso mínimo: 24 h también corta mañana (15:00 no, 15:01 sí)", !noticeOk("2026-10-22", "15:00", 1440, now) && noticeOk("2026-10-22", "15:01", 1440, now));
+  ok("aviso mínimo: sin aviso, lo que ya empezó no; lo que viene sí", !noticeOk("2026-10-21", "15:00", 0, now) && noticeOk("2026-10-21", "15:01", 0, now) && noticeOk("2026-10-21", "15:01", null, now));
+  ok("aviso mínimo: el borde exacto cuenta (como t >= now() + aviso)", noticeOk("2026-10-21", "16:00", 60, new Date("2026-10-21T15:00:00")));
   // E-19: preguntas previas del rubro: qué viaja a book_slot y qué ve el profesional
   const { cleanIntake, intakeAlerts, intakeQuestions, intakeRows } = await import("../src/lib/preguntas.js");
   ok("preguntas: cada rubro trae las suyas (uñas: forma, largo, diseño)", intakeQuestions("u").map(([k]) => k).join() === "forma,largo,diseno" && intakeQuestions("zz").length === 0);

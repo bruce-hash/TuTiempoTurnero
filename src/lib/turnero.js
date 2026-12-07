@@ -1,6 +1,7 @@
 import { LIVE } from "../config.js";
 import { esc } from "./dom.js";
 import { NOW, TODAY, addDays, dayLabel, dkey, fromMin, toMin } from "./fechas.js";
+import { noticeOk } from "./aviso-minimo.js";
 import { ME, pr } from "./prestadores.js";
 import { closedHolidayOn } from "./feriados.js";
 import { S } from "../state.js";
@@ -215,7 +216,9 @@ export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda) {
         start = Math.max(start + 1, ...clash.map(endOf));
         continue;
       }
-      if (!(date === TODAY() && start <= nowMin + conf.notice)) {
+      // el cliente: aviso mínimo como la base (noticeOk). El profesional que agenda a mano: lo de hoy que ya pasó o
+      // empieza dentro del aviso queda afuera, como siempre (la base no le pide aviso)
+      if (ownAgenda ? !(date === TODAY() && start <= nowMin + conf.notice) : noticeOk(date, fromMin(start), conf.notice, now)) {
         list.push({
           time: fromMin(start),
           free: true,
