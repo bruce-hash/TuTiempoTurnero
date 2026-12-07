@@ -93,6 +93,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (F2) e invitados (F3) completan el núcleo con `create or replace` de la MISMA firma (hasta entonces, invitado, celular,
     seña obligatoria e integrante dan `not_supported`). El cobro en MP se arma en `supabase/functions/_shared/preferencia.ts`
     (`openPreference`): quien llama valida los holds; el monto sale de la base.
+    Toda inserción en `bookings` hace fila por negocio (trigger `bookings_insert_queue`, candado de la transacción): sin
+    él, reservas a la vez del mismo horario podían terminar en «deadlock detected» en vez de `slot_taken`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
