@@ -163,11 +163,22 @@ Object.assign(LM, {
   },
   // H10: el número va directo a provider_private (nunca por los metadatos de la cuenta); las fotos, al bucket privado
   // "dni" con el nombre de su lado (frente o dorso), que es lo que mira la base para dejar activar
+  // D63: save_my_dni devuelve {error: "dni_taken"} (así el intento queda contado): acá vuelve a ser un error
   setDni: (dni) =>
     saved(
-      sb.rpc("set_my_dni", {
-        p_dni: dni,
-      }),
+      sb
+        .rpc("save_my_dni", {
+          p_dni: dni,
+        })
+        .then((res) =>
+          res && !res.error && res.data && res.data.error
+            ? {
+                error: {
+                  message: res.data.error,
+                },
+              }
+            : res,
+        ),
     ),
   uploadDni: async (side, file) => {
     const ext = DNI_TYPES[file.type];

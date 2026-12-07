@@ -412,6 +412,24 @@ blk(dday(7), dday(7), None)
 ok("el día del local va desde el primer horario de cualquiera (horario propio incluido)",
    [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in vac(dday(7), None)] == [("06:00", "21:00")], vac(dday(7), None))
 q("select staff_hours_save(%s, false, '[]')", (juli,), uid=own4)
+# H39: cerrar el local un día con turnos ya atendidos (por ejemplo, hoy a la tarde): el 🏖️ cubre el resto, en partes
+dn = [one("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id) "
+          "values (%s, 'Ana', 'Esmaltado', 'manual', 'done', %s, %s, 0, %s) returning id", (pid4, at(8, h1), at(8, h2), st))
+      for h1, h2, st in ((10, 11, tit4), (15, 16, juli))]
+r = blk(dday(8), dday(8), None)
+hm = lambda rows: [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in rows]
+ok("H39: con turnos atendidos ese día, el local se cierra igual: el bloqueo cubre el resto, en partes",
+   not isinstance(r, Exception) and r[0][0]["blocked"] == 1 and hm(vac(dday(8), None)) == [("08:00", "10:00"), ("11:00", "15:00"), ("16:00", "21:00")], (r, vac(dday(8), None)))
+ok("H39: los turnos atendidos quedan como estaban y nadie tiene horarios ese día",
+   [one("select status from bookings where id = %s", (b,)) for b in dn] == ["done", "done"] and fr(juli, dday(8)) == [] and fr(tit4, dday(8)) == [])
+r = blk(dday(8), dday(8), None)
+ok("H39: repetirlo no agrega nada", not isinstance(r, Exception) and r[0][0]["blocked"] == 0 and len(vac(dday(8), None)) == 3, r)
+pcs = [x[0] for x in q("select id from bookings where provider_id = %s and source = 'block' and staff_id is null and service_name like '🏖️%%' "
+                       "and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s order by starts_at", (pid4, dday(8)))]
+q("delete from bookings where id = %s", (pcs[0],), uid=own4)
+ok("H39: con una parte borrada el local sigue cerrado ese día", fr(tit4, dday(8)) == [])
+q("delete from bookings where id = any(%s)", (pcs[1:],), uid=own4)
+ok("H39: sin ninguna parte, el día vuelve a abrir", len(fr(tit4, dday(8))) > 0)
 
 # ofertas
 q("insert into follows (user_id, provider_id) values (%s, %s)", (cli, pid4), uid=cli)
