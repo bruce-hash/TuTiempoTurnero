@@ -21,6 +21,7 @@ import "./actions/cuentas.js";
 import "./actions/formularios.js";
 import "./actions/navegacion.js";
 import "./actions/reserva.js";
+import "./actions/invitados.js";
 import "./actions/toques.js";
 // 11/11: las acciones del panel del profesional, del admin y del alta del negocio se cargan con su parte (src/partes.js)
 import { exponerParaPruebas } from "./ganchos-prueba.js";

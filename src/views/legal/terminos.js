@@ -1,3 +1,4 @@
+import { guestsOn } from "../../lib/invitados.js";
 import { chargeFor } from "../../lib/cobro.js";
 import { money, pctTxt } from "../../lib/dinero.js";
 import { store } from "../../store.js";
@@ -25,6 +26,12 @@ export function vTerminos() {
     <li>Si corresponde, el <b>costo de Mercado Pago</b> por la acreditación, según el plazo que eligió el profesional.</li></ul>
     <p>Antes de pagar ves el detalle. Ejemplo: un corte de ${money(price)} → seña ${money(ex.deposit)} + comisión ${money(ex.fee)} = ${money(ex.total)} al reservar; en el local pagás ${money(price - ex.deposit)}.</p>
     <p>El turno queda confirmado cuando Mercado Pago aprueba el pago. Si el pago llega cuando el horario ya no está disponible o después de la hora del turno, te devolvemos todo lo que pagaste.</p>`)}
+   ${
+     // F3 (D71): solo con las reservas sin cuenta prendidas
+     guestsOn()
+       ? sec("Reservas sin cuenta", `<p>Algunos negocios aceptan reservas sin cuenta: dejás tu nombre, apellido, celular y email y pagás la seña con Mercado Pago, igual que con cuenta (no se puede sin seña, ni turnos repetidos, ni con sellos). Te mandamos por email la confirmación con un enlace para ver, pagar o cancelar tu reserva; cuidalo, porque quien lo tenga puede cancelarla. Las reglas de pago, cancelación y devolución son las mismas.</p>`)
+       : ""
+   }
    ${sec("Si cancelás vos", `<p>Podés cancelar tu turno desde Mis turnos. <b>Lo pagado no se devuelve:</b> la seña queda para el profesional, que te guardó el horario, y la comisión para TuTiempo. Si no vas al turno, pasa lo mismo.</p>`)}
    ${sec("Si cancela el profesional", `<ul><li><b>Un turno:</b> si el profesional cancela tu turno, te devolvemos automáticamente todo lo que pagaste (la seña y la comisión).</li>
     <li><b>Días bloqueados (vacaciones, un curso…):</b> si el profesional bloquea un día en el que tenías turno, el turno se cancela y te avisamos. En ese caso <b>TuTiempo no devuelve la seña</b>: el profesional se comunica con vos para devolvértela o darte otro turno.</li>

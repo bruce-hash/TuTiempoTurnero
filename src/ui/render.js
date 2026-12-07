@@ -21,6 +21,7 @@ import { myUpcoming, vHome } from "../views/cliente/home.js";
 import { vMisTurnos } from "../views/cliente/mis-turnos.js";
 import { vPerfil } from "../views/cliente/perfil.js";
 import { vPagoVuelta } from "../views/cliente/pago.js";
+import { vGuest } from "../views/cliente/invitado.js";
 import { vTurnoOk } from "../views/cliente/turno.js";
 import { vNotFound } from "../views/legal/no-encontrado.js";
 import { vPrivacidad } from "../views/legal/privacidad.js";
@@ -280,6 +281,10 @@ function renderMain() {
         break;
       case "pagoVuelta":
         html = vPagoVuelta();
+        break;
+      // F3 (D71): la reserva sin cuenta (/turnos)
+      case "guestT":
+        html = vGuest();
         break;
       default:
         html = vHome();

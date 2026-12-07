@@ -20,6 +20,7 @@ import { myStamps, setMyStamps, stampGoal, svcByKey } from "../ui/sellos.js";
 import { notif, toast } from "../ui/toast.js";
 import { loadPart } from "../partes.js";
 import { ic } from "../ui/iconos.js";
+import { guestBook } from "./invitados.js";
 
 // reserva en vivo: book() crea el turno en la base y, si hay que pagar, redirige a Mercado Pago.
 // Si el horario se ocupó mientras tanto, vuelve al perfil con los horarios actualizados.
@@ -291,6 +292,11 @@ registerSubmit("fTurno", (ev) => {
   const svc = prov.svcs[S.svc];
   if (!S.slot) {
     go("perfil", prov.id);
+    return;
+  }
+  // F3 (D71): sin cuenta, con los datos del invitado
+  if (S.guest && !S.user) {
+    guestBook(ev.target, { readIntake, demoStaff });
     return;
   }
   if (LIVE) {

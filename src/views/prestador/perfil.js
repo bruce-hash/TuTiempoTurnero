@@ -8,6 +8,7 @@ import { svcMeta } from "../../lib/servicios.js";
 import { cfg, skey } from "../../lib/turnero.js";
 import { approved, dniRequired } from "../../lib/verificacion.js";
 import { S } from "../../state.js";
+import { guestsOn } from "../../lib/invitados.js";
 import { pushPanel } from "../../ui/avisos.js";
 import { photoPicker } from "../../ui/fotos.js";
 import { stampCfg, stampSvcs, stampsOn } from "../../ui/sellos.js";
@@ -209,6 +210,13 @@ export function vBPerfil(prov) {
   <div class="panel"><p class="lbl">Foto de perfil</p><div class="contact" style="gap:14px">${photoPicker(prov, "upPhoto")}<div><b>${esc(prov.name)}</b><p class="note" style="text-align:left;margin:2px 0 0">Aparece en tu perfil, en el listado y en tus historias.</p><label class="btn btn-ghost btn-sm" for="upPhoto" style="margin-top:6px;cursor:pointer">${ic("trabajos")} ${prov.photo ? "Cambiar foto" : "Subir foto"}</label></div></div></div>
   <div class="panel"><div class="swrow"><div><b>${ic("efectivo")} Aceptar el resto en efectivo</b><div class="hint">${cfg(ME()).cash !== false ? "La seña va por Mercado Pago y el resto lo pueden pagar en efectivo" : "La seña y el resto, con Mercado Pago"}</div></div><button class="tg" data-act="cashToggle" aria-pressed="${cfg(ME()).cash !== false}" aria-label="Aceptar efectivo"></button></div>
    <p class="note" style="text-align:left;margin:8px 0 0">La seña siempre se paga con Mercado Pago al reservar. Si el cliente no viene, la seña queda para vos.</p></div>
+  ${
+    // F3 (D71): reservas sin cuenta (solo con las de TuTiempo prendidas)
+    guestsOn()
+      ? `<div class="panel"><div class="swrow"><div><b>${ic("misturnos")} Reservas sin cuenta</b><div class="hint">${cfg(ME()).guests !== false ? "Te pueden reservar con nombre, celular y email, pagando la seña" : "Para reservarte hay que tener cuenta en TuTiempo"}</div></div><button class="tg" data-act="guestsToggle" aria-pressed="${cfg(ME()).guests !== false}" aria-label="Reservas sin cuenta"></button></div>
+   <p class="note" style="text-align:left;margin:8px 0 0">En tu Agenda se ven como «Sin cuenta». Siempre con la seña pagada: los servicios sin precio no se pueden reservar sin cuenta.</p></div>`
+      : ""
+  }
   ${(() => {
     // C29: con los sellos apagados en TuTiempo, la configuración no se muestra (lo guardado queda)
     if (!stampsOn()) {

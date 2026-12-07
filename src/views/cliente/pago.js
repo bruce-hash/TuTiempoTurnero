@@ -4,6 +4,7 @@ import { longLabel } from "../../lib/fechas.js";
 import { S } from "../../state.js";
 import { render } from "../../ui/render.js";
 import { ic } from "../../ui/iconos.js";
+import { savedGuestLink } from "../../lib/invitados.js";
 
 // Paso 1 (v4): pantalla de regreso de Mercado Pago SIN sesión (/turno/<id>?pago=<token>). Pasa, por ejemplo, cuando se
 // paga desde la app instalada: Mercado Pago vuelve al navegador, que no tiene la sesión. Con el token de la vuelta muestra
@@ -61,8 +62,12 @@ export function vPagoVuelta() {
   const what = st.service
     ? `<p class="lead">${esc(st.service)} · ${esc(longLabel(st.date))} a las ${esc(st.time)}${st.provider ? ` en ${esc(st.provider)}` : ""}.</p>`
     : "";
+  // F3 (D71): una reserva sin cuenta hecha en este navegador: «Ver mi reserva» en vez de ingresar
+  const guestLink = savedGuestLink();
   const login = (label) =>
-    `<button class="btn btn-pri btn-block" data-act="payLogin">${label}</button><p class="note" style="margin-top:8px">Si pagaste desde la app instalada, Mercado Pago te trajo al navegador: ingresá con la misma cuenta.</p>`;
+    guestLink
+      ? `<button class="btn btn-pri btn-block" data-act="guestOpen">Ver mi reserva</button><p class="note" style="margin-top:8px">También te llega el enlace por email. ¿Reservaste con tu cuenta? <button class="lnk" data-act="payLogin">Ingresá</button>.</p>`
+      : `<button class="btn btn-pri btn-block" data-act="payLogin">${label}</button><p class="note" style="margin-top:8px">Si pagaste desde la app instalada, Mercado Pago te trajo al navegador: ingresá con la misma cuenta.</p>`;
   const card = (icon, title, body, actions) =>
     `<div class="narrow stack pay-back" style="margin-top:24px;text-align:center"><div class="panel"><div class="hero-ic">${icon}</div><h1 class="h1">${title}</h1>${body}${actions}</div></div>`;
   // 4/11: pagó desde la app instalada y Mercado Pago abrió la vuelta en el navegador (en iPhone, Safari no tiene la

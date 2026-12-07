@@ -8,6 +8,10 @@ import { CAT } from "../../lib/rubros.js";
 import { GLOGO, ic } from "../../ui/iconos.js";
 import { ticket } from "../../ui/ticket.js";
 import { pwField, rememberBox, resendBtn } from "./campos.js";
+import { guestAllowed } from "../../lib/invitados.js";
+import { pr } from "../../lib/prestadores.js";
+import { svcByKey } from "../../ui/sellos.js";
+import { cfg } from "../../lib/turnero.js";
 
 // Ingreso y registro (rediseño aprobado el 1/11): lo mismo en la ventana (encima de la página, ui/ingreso.js) y en las
 // páginas /ingresar, /crear-cuenta y /registrar-negocio. Para ingresar no se elige nada: email o Google, y la app lleva
@@ -25,6 +29,18 @@ const google = () =>
    <p class="gterms">Al continuar, aceptás los <button type="button" class="lnk" data-go="terminos">Términos</button> y la <button type="button" class="lnk" data-go="privacidad">Política de privacidad</button>.</p>
    <div class="or">o con tu email</div>`;
 const foot = (html) => `<div class="am-foot">${html}</div>`;
+// F3 (D71): con un horario elegido que se puede reservar sin cuenta, la opción arriba de todo
+function guestOption(pending) {
+  if (!pending || pending.a !== "reservar") {
+    return "";
+  }
+  const prov = pr(pending.pid);
+  if (!guestAllowed(prov, prov && svcByKey(prov, pending.svc), prov && cfg(prov.id))) {
+    return "";
+  }
+  return `<div class="am-guest" style="margin-bottom:12px"><button type="button" class="btn btn-ghost btn-block" data-act="guestStart">Reservar sin cuenta</button>
+   <p class="note" style="margin:6px 0 0">Pagás la seña y te mandamos la confirmación por email.</p></div><div class="or">o con tu cuenta</div>`;
+}
 // demo: las cuentas de ejemplo (cliente y prestadores)
 const demoHint = () =>
   LIVE
@@ -83,7 +99,7 @@ export function authBody() {
       pending && !biz
         ? ""
         : `<div class="kindsel"><span>${ic(biz ? "negocio" : "misturnos")} ${biz ? "Tengo un negocio" : "Quiero reservar turnos"}</span><button type="button" class="lnk" data-act="authKind" data-k="">Cambiar</button></div>`;
-    return `${tk}${head("Creá tu cuenta", biz ? "Tu cuenta personal: con ella entrás siempre a tu negocio." : "Para reservar turnos y seguir a tus profesionales.")}${chosen}${google()}
+    return `${tk}${head("Creá tu cuenta", biz ? "Tu cuenta personal: con ella entrás siempre a tu negocio." : "Para reservar turnos y seguir a tus profesionales.")}${chosen}${biz ? "" : guestOption(pending)}${google()}
    <form id="fSignup" novalidate>
     <div class="f"><label for="au_n">${biz ? "Tu nombre y apellido" : "Nombre y apellido"}</label><input id="au_n" autocomplete="name" maxlength="80" value="${esc(login.nombre || "")}"></div>
     <div class="f"><label for="au_e">Email</label><input id="au_e" type="email" inputmode="email" autocomplete="email" maxlength="120" value="${email}"></div>
@@ -110,7 +126,7 @@ export function authBody() {
     biz
       ? head("Registrá tu negocio", "Ingresá con tu cuenta y seguís con tu negocio.")
       : head(TITLE[pending && pending.a] || "Ingresá a TuTiempo", pending ? "" : "Clientes y profesionales entran por acá.")
-  }${google()}${demoHint()}
+  }${biz ? "" : guestOption(pending)}${google()}${demoHint()}
    <form id="fLogin" novalidate>
     <div class="f"><label for="ai_e">Email</label><input id="ai_e" type="email" inputmode="email" autocomplete="email" maxlength="120" value="${esc(login.email || rememberedEmail())}"></div>
     ${rememberBox("ai_rem", login)}

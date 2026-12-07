@@ -297,6 +297,17 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
      JSON.stringify(intakeRows("u", { diseno: "francesita", forma: "Coffin", vieja: "dato" })) === JSON.stringify([["Forma", "Coffin"], ["¿Qué diseño o color querés?", "francesita"], ["vieja", "dato"]])
      && intakeRows("u", null).length === 0 && intakeRows("u", { forma: "  " }).length === 0);
   ok("preguntas: los avisos al profesional (alergia al tinte, embarazo)", intakeAlerts("p", { alergia: "Sí" }).length === 1 && intakeAlerts("m", { embarazo: "Sí" })[0].startsWith("Embarazada") && intakeAlerts("u", { forma: "Coffin" }).length === 0);
+  // F3 (D71): los datos de la reserva sin cuenta (los mismos controles que guest_book en la base)
+  const { guestData, guestError, phoneDigits, TOKEN_RE } = await import("../src/lib/invitados.js");
+  const g = guestData({ first: "  Ana<b> ", last: "Pérez", phone: "(2284) 15-123 456", email: " ana@mail.com " });
+  ok("invitados: limpia nombre (sin < >), celular solo números y email sin espacios",
+     g.first === "Anab" && g.phone === "228415123456" && g.email === "ana@mail.com" && phoneDigits("+54 9 2284") === "5492284");
+  ok("invitados: valida en orden nombre, apellido, celular (8 a 15 números) y email",
+     guestError(g) === null && guestError({ ...g, first: "" })[0] === "gFirst" && guestError({ ...g, last: "" })[0] === "gLast"
+     && guestError({ ...g, phone: "1234567" })[0] === "gPhone" && guestError({ ...g, phone: "1".repeat(16) })[0] === "gPhone"
+     && guestError({ ...g, email: "ana@mail" })[0] === "gEmail" && guestError({ ...g, email: "a b@c.com" })[0] === "gEmail");
+  ok("invitados: nombre y apellido hasta 40 y el token del enlace, 64 hexadecimales",
+     guestData({ first: "x".repeat(60) }).first.length === 40 && TOKEN_RE.test("a".repeat(64)) && !TOKEN_RE.test("A".repeat(64)) && !TOKEN_RE.test("a".repeat(63)));
 }
 
 console.log(F ? `${F} FALLAS` : "TODO OK");

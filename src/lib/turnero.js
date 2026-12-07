@@ -33,6 +33,7 @@ export function skey(svc) {
 export const defCfg = () => ({
   on: true,
   cash: true,
+  guests: true,
   stamps: {
     on: !LIVE,
     goals: {},

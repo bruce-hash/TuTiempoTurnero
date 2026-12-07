@@ -135,6 +135,29 @@ async function functions(req, res, url) {
     }
     return send(res, 200, { ok: true });
   }
+  // F3 (D71): la reserva sin cuenta, sin sesión, como la Edge Function guest-booking (guest_book o guest_hold_ids y el
+  // cobro); acá Mercado Pago «aprueba» en el acto, como en mp-create-preference
+  if (name === "guest-booking") {
+    const known = ["guests_off", "guest_limit", "guest_needs_deposit", "hold_expired", "bad_guest_name", "bad_guest_phone", "bad_guest_email", "slot_taken", "slot_not_available", "bad_staff", "staff_unavailable"];
+    try {
+      let ids, guestToken = null;
+      if (j.action === "book") {
+        const r = (await db.query("select public.guest_book($1::uuid, $2::bigint, $3::timestamptz, $4, $5::bigint[], $6::jsonb, $7, $8, $9, $10, $11::bigint) as r",
+          [j.request_id, j.service, j.start, j.pay === "cash" ? "cash" : "mp", j.addons && j.addons.length ? j.addons : null, j.intake ? JSON.stringify(j.intake) : null, j.first, j.last, j.phone, j.email, j.staff ?? null])).rows[0].r;
+        ids = r.booking_ids.map(Number); guestToken = r.guest_token;
+      } else if (j.action === "pay") {
+        ids = ((await db.query("select public.guest_hold_ids($1) as ids", [j.token])).rows[0].ids || []).map(Number);
+        if (!ids.length) return send(res, 409, { error: "hold_expired" });
+      } else return send(res, 400, { error: "bad_request" });
+      const r = (await db.query("select coalesce(sum(deposit + client_fee + mp_fee - paid_wallet),0)::int as amount, coalesce(sum(client_fee),0)::int as fee, min(provider_id) as pid from public.bookings where id = any($1::bigint[]) and guest_id is not null and status = 'hold'", [ids])).rows[0];
+      const tok = (await db.query("select public.checkout_open($1::bigint[], coalesce((select min(charge_account_id) from public.bookings where id = any($1::bigint[])), (select id from public.mp_accounts where provider_id = $2 and status = 'active' and is_primary))) as t", [ids, r.pid])).rows[0].t;
+      await db.query("select public.confirm_payment($1::bigint[], $2, $3, p_provider => $4, p_fee_mp => $5)", [ids, "mp-guest-" + Date.now(), r.amount, r.pid, r.fee]);
+      const site = req.headers.origin || "http://localhost:" + PORT;
+      return send(res, 200, { init_point: `${site}/turno/${ids[0]}?pago=${tok}&mp=success`, token: tok, booking: ids[0], booking_ids: ids, guest_token: guestToken });
+    } catch (e) {
+      return send(res, 409, { error: known.find((c) => String(e.message).includes(c)) || "bad_request" });
+    }
+  }
   if (!claims || !claims.sub) return send(res, 401, { error: "login_required" });
   if (name === "mp-create-preference") {
     const r = await db.query("select coalesce(sum(deposit + client_fee + mp_fee - paid_wallet),0)::int as amount, coalesce(sum(client_fee),0)::int as fee, min(provider_id) as pid from public.bookings where id = any($1::bigint[]) and client_id = $2 and status = 'hold'", [j.booking_ids, claims.sub]);

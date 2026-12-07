@@ -4,6 +4,7 @@ import { CATS, catInfo } from "../lib/rubros.js";
 import { P, store } from "../store.js";
 import { S } from "../state.js";
 import { demoFollowers } from "../demo/seguidores.js";
+import { hoursUntil } from "../lib/fechas.js";
 
 // Modo demo: el listado y los conteos salen de los datos de ejemplo en memoria; el resto no hace nada (api.m.* son
 // funciones vacías y las pantallas cambian los datos directamente cuando no es LIVE).
@@ -101,6 +102,65 @@ export const demoApi = {
   // 10/11 · punto 8: en la demo no hay registro de cambios de la caja
   async cashDay() {
     return null;
+  },
+  // F3 (D71): en la demo, el invitado y su enlace viven en memoria (store.GUESTS, token → datos y turnos); los turnos, en
+  // store.BOOK. La reserva la crea la acción (src/actions/invitados.js), como las demás reservas de la demo.
+  async guestReservation(token) {
+    const guest = (store.GUESTS || {})[token];
+    const prov = guest && !guest.gone && P.find((item) => item.id === guest.pid);
+    if (!prov) {
+      return null;
+    }
+    const bookings = guest.ids.map((id) => store.BOOK.find((item) => item.id === id)).filter(Boolean);
+    return {
+      first_name: guest.first,
+      email: guest.email.replace(/^(.)[^@]*(@.*)$/, "$1•••$2"),
+      provider: { id: prov.id, name: prov.name, slug: prov.slug, address: prov.addr, active: true, phone: prov.tel || null },
+      bookings: bookings.map((item) => ({
+        id: item.id,
+        service: item.svc,
+        staff_name: item.staffName || null,
+        day: item.date,
+        time: item.time,
+        status: item.status === "cancelled" ? "cancelled_client" : item.status,
+        price: item.price,
+        deposit: item.paid,
+        paid: item.paid,
+        rest: Math.max(item.price - item.paid, 0),
+        pay_method: item.pay,
+        amount_due: 0,
+        hold_expires_at: null,
+        can_cancel: item.status === "confirmed" && hoursUntil(item) > 0,
+        can_pay: false,
+      })),
+    };
+  },
+  async guestCancel(token, id) {
+    const guest = (store.GUESTS || {})[token];
+    const item = guest && !guest.gone && guest.ids.includes(id) && store.BOOK.find((booking) => booking.id === id);
+    if (!item || item.status !== "confirmed" || hoursUntil(item) <= 0) {
+      throw new Error("cannot_cancel");
+    }
+    item.status = "cancelled";
+    return { status: "cancelled", kept_by_provider: item.paid };
+  },
+  async guestForget(token) {
+    const guest = (store.GUESTS || {})[token];
+    if (!guest || guest.gone) {
+      throw new Error("not_found");
+    }
+    if (guest.ids.some((id) => store.BOOK.some((item) => item.id === id && item.status === "confirmed" && hoursUntil(item) > 0))) {
+      throw new Error("has_bookings");
+    }
+    guest.gone = true;
+    guest.ids.forEach((id) => {
+      const item = store.BOOK.find((booking) => booking.id === id);
+      if (item) {
+        item.cliente = "Cliente eliminado";
+        item.tel = "";
+      }
+    });
+    return { status: "forgotten" };
   },
   // en la demo Finanzas sale de lo que está en memoria
   async finance() {
