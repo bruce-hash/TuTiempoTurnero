@@ -2060,8 +2060,9 @@ async function turnoConMargen(p) {
   await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
   ok("C29: el admin apaga las tarjetas de sellos", (await q("select stamps_on from app_settings"))[0].stamps_on === false && (await p3.getAttribute("[data-act=admStamps]", "aria-pressed")) === "false"
      && /no se ven en ningún lado y no se suman sellos/.test(await p3.locator("#app").innerText()));
-  await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
-  ok("C29: …y las vuelve a encender", (await q("select stamps_on from app_settings"))[0].stamps_on === true);
+  // espera a que el interruptor vuelva a estar habilitado (termina el guardado anterior) y a la base
+  await p3.waitForSelector("[data-act=admStamps]:not([disabled])"); await p3.click("[data-act=admStamps]");
+  ok("C29: …y las vuelve a encender", await until("select stamps_on from app_settings", [], (rows) => rows[0].stamps_on === true));
   // ---------- D62 (S04): tope de reservas sin pagar de cuentas nuevas, desde Comisión ----------
   // la carga del panel del admin vuelve a dibujar la pantalla: se espera a que termine antes de escribir (en el CI, más
   // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
