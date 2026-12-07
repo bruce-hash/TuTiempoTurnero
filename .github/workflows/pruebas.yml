@@ -24,7 +24,7 @@ jobs:
   base:
     name: Base (Postgres 16 · test_db.py · test_cobros.py · test_emails.py · test_push.py)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16
@@ -57,7 +57,7 @@ jobs:
 
       - name: Cargar las bases (emulación de Supabase + TODO_EN_UNO.sql; una limpia para cada prueba)
         run: |
-          for db in tt tt_cobros tt_emails tt_push; do
+          for db in tt tt_cobros tt_emails tt_push tt_conc ttload; do
             createdb $db
             psql -v ON_ERROR_STOP=1 -q -d $db -f pruebas/supabase_emulation.sql
             psql -v ON_ERROR_STOP=1 -q -d $db -f supabase/TODO_EN_UNO.sql
@@ -74,6 +74,12 @@ jobs:
 
       - name: test_push.py (notificaciones push · suscripciones, cola, opciones, reintentos, vencidas)
         run: python3 pruebas/test_push.py "host=localhost port=5432 dbname=tt_push user=postgres password=postgres"
+
+      - name: test_concurrencia.py (reservas a la vez · un solo ganador, la que espera, pago tardío)
+        run: python3 pruebas/test_concurrencia.py "host=localhost port=5432 dbname=tt_conc user=postgres password=postgres"
+
+      - name: test_load.py (200.000 negocios, 1.000.000 de turnos, 60 reservas del mismo horario)
+        run: python3 pruebas/test_load.py "host=localhost port=5432 dbname=ttload user=postgres password=postgres"
 
       - name: test_mudanza.py (base de la versión 31 con llaves en texto plano → última migración)
         run: |

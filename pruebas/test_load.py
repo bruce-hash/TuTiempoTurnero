@@ -1,5 +1,7 @@
 """Prueba de carga: 200.000 prestadores, ~1.000.000 de turnos y 60 clientes reservando el mismo horario a la vez."""
 import time, json, uuid, sys, threading, datetime as dt
+import base64
+from zoneinfo import ZoneInfo
 import psycopg
 DSN = sys.argv[1] if len(sys.argv) > 1 else "host=/tmp port=54329 dbname=ttload user=postgres"
 c = psycopg.connect(DSN, autocommit=True)
@@ -49,7 +51,13 @@ users = []
 for i in range(60):
     u = uuid.uuid4(); ex("insert into auth.users (id,email) values (%s,%s)", (u, f"load{i}-{u}@t.ar")); users.append(u)
 svc = ex("select id from services where provider_id=%s limit 1", (pid,))[0][0]
-d = dt.date.today() + dt.timedelta(days=1)
+# sin cuenta de Mercado Pago activa no se reserva con seña (Bloque 1): la conecta como la Edge Function (llaves "cifradas")
+key = lambda t: "v1:" + base64.b64encode(b"iv-de-prueba").decode() + ":" + base64.b64encode(t.encode()).decode()
+with psycopg.connect(DSN) as cc:   # una transacción: se confirma al salir del with
+    cc.execute("set local role service_role")
+    cc.execute("select mp_connect(%s, 'mp-load', %s, %s, 15552000)", (pid, key("tok"), key("ref")))
+# "hoy" de Buenos Aires, como la base (el CI corre en UTC: de 21 a 24 h de Argentina ya es mañana)
+d = dt.datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date() + dt.timedelta(days=1)
 while d.weekday() >= 5: d += dt.timedelta(days=1)
 start = dt.datetime.combine(d, dt.time(15, 30), dt.timezone(dt.timedelta(hours=-3)))
 results = []
@@ -59,13 +67,15 @@ def attempt(u):
         cur.execute("begin"); cur.execute("select set_config('request.jwt.claims', %s, true)", (json.dumps({"sub": str(u), "role": "authenticated"}),))
         cur.execute("set local role authenticated"); barrier.wait()
         try: cur.execute("select book_slot(%s, %s)", (svc, start)); cur.execute("commit"); results.append("ok")
-        except Exception as e: cur.execute("rollback"); results.append("slot_taken" if "slot_taken" in str(e) else str(e)[:60])
+        except Exception as e: cur.execute("rollback"); results.append(next((k for k in ("slot_taken", "slot_not_available") if k in str(e)), str(e)[:60]))
 ths = [threading.Thread(target=attempt, args=(u,)) for u in users]
 [t.start() for t in ths]; [t.join() for t in ths]
-okn = results.count("ok"); taken = results.count("slot_taken")
-print(f"60 reservas simultáneas del mismo horario: {okn} ganó, {taken} rechazadas, otras: {[x for x in results if x not in ('ok','slot_taken')][:3]}")
+# perder es slot_taken (chocó al insertar) o slot_not_available (llegó con el ganador ya confirmado)
+okn = results.count("ok"); taken = results.count("slot_taken") + results.count("slot_not_available")
+print(f"60 reservas simultáneas del mismo horario: {okn} ganó, {taken} rechazadas, otras: {[x for x in results if x not in ('ok','slot_taken','slot_not_available')][:3]}")
 F = 0
 for name, cond in [("listado < 50 ms", t1 < .05 and t2 < .05 and t3 < .05), ("búsqueda < 300 ms", t4 < .3), ("ocupados < 20 ms", t6 < .02),
                    ("una sola reserva gana", okn == 1 and taken == 59)]:
     print(("OK   " if cond else "FAIL ") + name); F += 0 if cond else 1
 print("TODO OK" if not F else f"{F} FALLAS")
+sys.exit(1 if F else 0)

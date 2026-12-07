@@ -208,7 +208,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
 - `pruebas/`: pruebas del cliente; `unidad.mjs` (reglas de los formularios sin navegador); `ancho.mjs` (ninguna pantalla más
   ancha que la ventana en 390 y 1366 px y nada con `hidden` a la vista); `test_db.py`, `test_cobros.py` (base: pagos,
   devoluciones, cuentas de MP) y `test_emails.py` (avisos por email: cola, reintentos, opción del cliente);
-  `test_mudanza.py` (una base de la versión 31 con llaves en texto plano, migrada hasta la última; base limpia aparte);
+  `test_concurrencia.py` (P0: reservas a la vez con conexiones reales, la inserción que espera y el pago tardío, con barreras y
+  `pg_blocking_pids`, sin sleep) y `test_load.py` (200.000 negocios y 60 reservas del mismo horario; ~2 min); `test_mudanza.py` (una base de la versión 31 con llaves en texto plano, migrada hasta la última; base limpia aparte);
   `funciones/` (las Edge Functions reales con Deno contra un Mercado Pago falso, `npm run test:funciones`; `avisos.ts`,
   `npm run test:avisos`: cada tipo de push y de email desde la acción real que lo dispara hasta lo que llega, con una tabla).
   Auditoría de seguridad (docs/05): `auditoria_seguridad.py` (base: controles `OK`/`FAIL` y `HALLAZGO Sxx` mientras un
@@ -246,7 +247,7 @@ el registro. Una función nueva = vista + `data-act` + `registerClick(...)` en e
   `developer`. Nunca commit directo a `main`. Commits chicos, en español.
 - Si trabajás en un entorno aislado, hacé push de la rama al terminar y avisá el nombre.
 - Ningún bloque termina con pruebas en rojo. Antes de cerrar cada bloque corré, según lo que tocaste:
-  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
+  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
   Edge Functions o los cobros (Deno 2.1.4, Postgres y PostgREST); `npm run test:unidad`, `npm run test:crawl`,
   `npm run test:ancho`, `npm run test:clicks` y `npm run test:sin-demo` (frontend); `npm run test:e2e`, `npm run test:rutas`, `npm run test:captcha`, `npm run test:verificar`, `npm run test:pwa`, `npm run test:partes` y `npm run test:comparar` (navegador
   real, necesitan Postgres y PostgREST: ver abajo); `npm run test:htaccess` y `npm run test:litespeed` si tocás el
