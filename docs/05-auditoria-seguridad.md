@@ -17,7 +17,7 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S01 | Alta | El prestador liga a cualquier usuario a su lista de clientes y le escribe | **Arreglado** (la prueba da `ARREGLADO`) |
 | S02 | Media | Cambiar la contraseña no pide la actual | **Arreglado** (pide la actual y el código de reautenticación: `src/actions/contrasena-nueva.js`) |
 | S03 | Media | El cupo de emails de Auth se agota desde afuera | **Riesgo aceptado** (6/12, Bruno): sin CAPTCHA por decisión (D61). Queda mitigado en parte: desde el 4/11 no hay ingreso con código por email. El soporte de Turnstile (H30) sigue en la app, apagado mientras `config.js` no traiga `turnstileSiteKey` |
-| S04 | Media | Acaparar horarios con varias cuentas (3 cuentas bloquean 15 horarios sin pagar) | **Decidido** (7/12, D62), por programar. **Abierto** (se reproduce). Sin CAPTCHA (S03, riesgo aceptado), crear cuentas no tiene freno |
+| S04 | Media | Acaparar horarios con varias cuentas (3 cuentas bloquean 15 horarios sin pagar) | **Cerrado** (7/12, D62): por negocio, como mucho 3 reservas sin pagar de cuentas nuevas a la vez (`bookings_new_account_holds`; el número y los días, desde el admin). Sin CAPTCHA (S03, riesgo aceptado), crear cuentas no tiene freno |
 | S05 | Baja | `reviews.client_id` es público | **Abierto** (se reproduce) |
 | S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Decidido** (7/12, D63), por programar. **Abierto** (se reproducen los dos) |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | **Abierto en la documentación** (docs/02, línea 41). Revisar que producción tenga la clave real |
@@ -31,7 +31,7 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S15 | Media (legal) | Datos que quedan al eliminar la cuenta | **Cerrado** (7/12, D66): la ficha del prestador ya no guarda nombre, notas ni cumpleaños, y la reseña queda firmada como «Cliente» |
 | S16 | Alta | Gastos fijos con el `fixed_id` de otro negocio | **Arreglado** (`fixed_id`/`fixed_month` solo los escriben las funciones) |
 | S17 | Media | Gasto fijo «desde 1900» sin tope | **Arreglado** (D40: solo desde el mes actual) |
-| S18 | Baja | Avisos falsos llenan el tope de `mp_webhook_events` | **Decidido** (7/12, D67), por programar. **Abierto** (se reproduce) |
+| S18 | Baja | Avisos falsos llenan el tope de `mp_webhook_events` | **Cerrado** (7/12, D67): el tope cuenta solo los rechazos de antes de procesar, que se guardan sin número de pago; los registros de pagos reales entran siempre |
 
 Lo abierto, en dos grupos:
 - **Sin reglas de negocio** (se puede hacer en un bloque chico): S12 (`set search_path` en las 10 funciones), S05 (no

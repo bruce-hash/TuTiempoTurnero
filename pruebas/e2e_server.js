@@ -95,7 +95,7 @@ async function auth(req, res, url) {
   if (p === "/authorize" && req.method === "GET") {
     if (url.searchParams.get("provider") !== "google" || !GOOGLE.email) return send(res, 400, { msg: "google no preparado (/__google)" });
     if (!(await userRow("email", GOOGLE.email))) {
-      await db.query("insert into auth.users (email, email_confirmed_at, raw_user_meta_data) values ($1, now(), $2)", [GOOGLE.email, JSON.stringify({ full_name: GOOGLE.name, provider: "google" })]);
+      await db.query("insert into auth.users (email, email_confirmed_at, created_at, raw_user_meta_data) values ($1, now(), now(), $2)", [GOOGLE.email, JSON.stringify({ full_name: GOOGLE.name, provider: "google" })]);
     }
     const code = "g" + crypto.randomBytes(8).toString("hex"); CODES[code] = GOOGLE.email;
     LOG.push({ google: GOOGLE.email });

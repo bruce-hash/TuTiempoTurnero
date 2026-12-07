@@ -270,6 +270,45 @@ q("update bookings set created_at = now() - interval '25 hours' where client_id=
 ok("los intentos de hace más de 24 h no cuentan", not err(try_book(), "too_many_attempts"))
 q("delete from bookings where client_id=%s", (cab,))
 
+# D62 (S04): por negocio, hasta 3 reservas sin pagar abiertas de cuentas nuevas (menos de 7 días); una serie cuenta una vez
+def nueva(i):
+    u = mkuser(f"nueva{i}@test.ar", f"Nueva {i}")
+    q("update auth.users set created_at = now() - interval '2 days' where id = %s", (u,))
+    return u
+nv = [nueva(i) for i in range(5)]
+def book_as(uid, weeks=0, extra=0, when=st3):
+    return q("select book_slot(%s, %s, %s, %s, 'mp')", (svc_u, when, weeks, extra), uid=uid)
+pu = q("select provider_id from services where id = %s", (svc_u,))[0][0]
+du = q("select duration_min from services where id = %s", (svc_u,))[0][0]
+libres = [r[0].replace(tzinfo=tz) for k in range(1, 6) for r in q("select s from slot_starts(%s, %s, %s) s", (pu, d1 + dt.timedelta(days=k), du))][::3]   # hora local
+def fake_hold(uid):
+    t = far + dt.timedelta(hours=fake_n[0]); fake_n[0] += 1
+    return q("insert into bookings (provider_id, client_id, source, status, starts_at, ends_at, price, hold_expires_at) values (%s,%s,'app','hold',%s,%s,1000, now() + interval '10 minutes') returning id",
+             (pu, uid, t, t + dt.timedelta(minutes=30)))
+rs = book_as(nv[0], weeks=1, extra=3)
+ok("D62: una serie de una cuenta nueva (4 turnos) cuenta como una sola reserva", not err(rs) and len(rs[0][0]["booking_ids"]) == 4, str(rs))
+ok("D62: con 1 y 2 reservas de cuentas nuevas, otras cuentas nuevas reservan", not err(fake_hold(nv[1])) and not err(fake_hold(nv[2])))
+r62 = book_as(nv[3], when=libres[0])
+ok("D62: con el tope lleno (3), la cuenta nueva ve lo mismo que un horario ocupado", err(r62, "slot_taken"), str(r62) + str(q("select client_id, status, series_id, hold_expires_at > now(), source from bookings where provider_id = %s and status = 'hold'", (pid2,))))
+r62 = book_as(cab, when=libres[0])
+ok("D62: una cuenta con más de 7 días reserva igual", not err(r62), str(r62))
+if not err(r62): q("delete from bookings where id = any(%s)", (r62[0][0]["booking_ids"],))
+q("update bookings set hold_expires_at = now() - interval '1 minute' where client_id = %s", (nv[1],))
+r62 = book_as(nv[3], when=libres[0])
+ok("D62: al vencer una retención se libera un lugar", not err(r62), str(r62))
+adm62 = mkuser("admin62@test.ar", "Admin 62"); q("insert into app_admins (user_id) values (%s)", (adm62,))
+ok("D62: solo el admin cambia el tope", err(q("select admin_set_new_holds(5, 7)", uid=cli1), "forbidden")
+   and err(q("select admin_set_new_holds(0, 7)", uid=adm62), "bad_value") and err(q("select admin_set_new_holds(3, 91)", uid=adm62), "bad_value"))
+q("select admin_set_new_holds(4, 7)", uid=adm62)
+r62 = book_as(nv[4], when=libres[1])
+ok("D62: con el tope en 4, entra la cuarta", not err(r62), str(r62))
+q("select admin_set_new_holds(4, 1)", uid=adm62)
+ok("D62: con la antigüedad en 1 día, las cuentas de 2 días ya no son nuevas", not err(fake_hold(nv[1])))
+q("select admin_set_new_holds(3, 0)", uid=adm62)
+ok("D62: con 0 días no hay tope", not err(fake_hold(nv[2])) and not err(fake_hold(nv[3])))
+q("select admin_set_new_holds(3, 7)", uid=adm62)
+q("delete from bookings where client_id = any(%s)", ([str(x) for x in nv],))
+
 # asistencia y ficha
 mid = q("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price) values (%s,'Juan Manual','Corte','manual','confirmed', now() - interval '2 hours', now() - interval '1 hour', 10000) returning id", (pid2,), uid=prov2)
 ok("prestador agenda a mano", not err(mid)); mid = mid[0][0]
