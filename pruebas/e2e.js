@@ -1529,6 +1529,12 @@ async function turnoConMargen(p) {
   await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => /Cuenta de Mercado Pago con error/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
   ok("2b: Para revisar muestra la cuenta con error: prestador, cuenta, error y desde cuándo", /Cuenta de Mercado Pago con error · Sofía/.test(await txt())
      && (await txt()).includes("No se pudo renovar la llave (400) · desde ") && /Cuenta n° \S+ · cobra las reservas/.test(await txt()));
+  // Etapa 1 (D60): la que cobraba se cayó y no hay otra conectada: «Profesional sin Mercado Pago»
+  await db.query("update mp_accounts set status = 'refunds_only', disconnected_at = now() where last_error = 'No se pudo renovar la llave (400)' and status = 'active'");
+  await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => /Profesional sin Mercado Pago/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
+  ok("Etapa 1: Para revisar muestra al profesional que se quedó sin Mercado Pago (no puede recibir reservas online)",
+     /Profesional sin Mercado Pago: se cortó la conexión · Sofía/.test(await txt()) && /no puede cobrar señas ni recibir reservas online/.test(await txt()));
+  await db.query("update mp_accounts set status = 'active', disconnected_at = null where last_error = 'No se pudo renovar la llave (400)'");
   await db.query("update mp_accounts set last_error = null where last_error = 'No se pudo renovar la llave (400)'");
   // Paso 1: avisos de Mercado Pago rechazados (por ejemplo, la clave de la firma mal) y un pago recuperado sin aviso
   await db.query("select mp_webhook_event('1999000111', p.id, null, 'bad_signature', 'la firma no coincide con MP_WEBHOOK_SECRET') from providers p where p.name like 'Sofía%'");
@@ -1804,6 +1810,8 @@ async function turnoConMargen(p) {
   await pg.goto(BASE + "/?mp_connected=0&mp_error=cuenta_tutiempo"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
   ok("MP: si no se conectó, vuelve al Perfil del panel y dice por qué (la cuenta es la de TuTiempo)", new URL(pg.url()).pathname === "/panel/perfil" && !pg.url().includes("mp_connected")
      && /esa cuenta de Mercado Pago es la de TuTiempo/.test(await txt()) && /Mercado Pago sin conectar/.test(await txt()));
+  await pg.goto(BASE + "/?mp_connected=0&mp_error=cuenta_en_uso"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
+  ok("Etapa 1: si la cuenta ya cobra en otro negocio, dice por qué", /ya cobra las señas de otro negocio en TuTiempo/.test(await txt()));
   await pg.goto(BASE + "/?mp_connected=0&mp_error=cualquiera"); await pg.waitForSelector(".mp-back", { timeout: 8000 }).catch(() => {}); await wait(400);
   ok("MP: un motivo desconocido muestra el aviso general (no el texto de la dirección)", /No pudimos conectar tu cuenta de Mercado Pago/.test(await txt()) && !/cualquiera/.test(await txt()));
   await Promise.all([pg.waitForURL(/mp_connected=1/, { timeout: 8000 }).catch(() => {}), pg.click("[data-act=mpConnect]")]); await wait(1500);
@@ -1811,6 +1819,15 @@ async function turnoConMargen(p) {
   ok("H23: reconectar la misma cuenta vuelve a cobrar con la misma fila", accRe && accRe.id === accBefore.id);
   ok("MP: al conectar vuelve al Perfil con Mercado Pago conectado y sin el aviso de error", new URL(pg.url()).pathname === "/panel/perfil"
      && /Mercado Pago conectado/.test(await txt()) && (await pg.locator(".mp-back").count()) === 0);
+  // Etapa 1 (D60): la renovación de la llave falla (todavía cobra): Perfil lo dice, con hasta cuándo sirve y el botón para reconectar
+  await db.query("select mp_account_error($1, 'No se pudo renovar la llave (500)', false, false)", [accRe.id]);
+  await pg.evaluate(async () => { await api.loadMine(); render() }); await pg.waitForSelector(".mp-health", { timeout: 8000 }).catch(() => {}); await wait(300);
+  ok("Etapa 1: Perfil avisa que no se pudo renovar la conexión, hasta cuándo sirve y ofrece volver a conectar",
+     /Mercado Pago conectado/.test(await txt()) && /No pudimos renovar la conexión con tu cuenta de Mercado Pago\. Sirve hasta el \d\d\/\d\d\/\d{4}/.test(await txt())
+     && (await pg.locator(".mpcobros [data-act=mpConnect]").count()) === 1);
+  await Promise.all([pg.waitForURL(/mp_connected=1/, { timeout: 8000 }).catch(() => {}), pg.click(".mpcobros [data-act=mpConnect]")]); await wait(1500);
+  ok("Etapa 1: al volver a conectar, el aviso se va", (await pg.locator(".mp-health").count()) === 0 && /Mercado Pago conectado/.test(await txt())
+     && (await q("select last_error from mp_accounts where id = $1", [accRe.id]))[0].last_error === null);
 
   // H21: en vivo no se descarta a nadie por cómo se llama (antes "Bruno F." quedaba afuera por parecer relleno de la demo)
   await db.query("insert into provider_clients (provider_id, name) values ($1, 'Bruno F.')", [sofi]);
