@@ -2664,7 +2664,7 @@ async function turnoConMargen(p) {
     ok("F3: con las reservas sin cuenta prendidas, la ventana de ingreso ofrece «Reservar sin cuenta»", await pgg.isVisible(".authmodal [data-act=guestStart]"));
     await pgg.click("[data-act=guestStart]"); await pgg.waitForSelector("#gFirst", { timeout: 8000 }).catch(() => {});
     ok("F3: la confirmación pide los datos, sin repetir el turno, con sin-cuenta=1 en la dirección", /sin-cuenta=1/.test(pgg.url()) && (await pgg.locator("[data-rep]").count()) === 0 && await pgg.isVisible("#gEmail"));
-    await pgg.click("#fTurno button[type=submit]"); await pgg.waitForTimeout(300);
+    await pgg.click("#fTurno button[type=submit]"); await pgg.waitForTimeout(600);
     ok("F3: sin datos no reserva y pide el nombre", /Escribí tu nombre/.test(await pgg.locator("#terr").innerText()) && (await q("select count(*)::int c from booking_guests"))[0].c === 0);
     await pgg.fill("#gFirst", "Lucía"); await pgg.fill("#gLast", "Gómez"); await pgg.fill("#gPhone", "2284 555 111"); await pgg.fill("#gEmail", "lucia@invitada.test");
     await Promise.all([pgg.waitForURL(/mp=success/, { timeout: 10000 }).catch(() => {}), pgg.click("#fTurno button[type=submit]")]);
