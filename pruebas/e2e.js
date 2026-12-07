@@ -2067,7 +2067,8 @@ async function turnoConMargen(p) {
   // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds"); await p3.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   ok("D62: el admin ve el tope (3 reservas, cuentas de menos de 7 días)", (await p3.inputValue("#nhMax")) === "3" && (await p3.inputValue("#nhDays")) === "7");
-  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(400);
+  // 600 ms: un segundo envío del mismo formulario antes de 450 ms se toma como doble toque y se ignora (formularios.js)
+  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(600);
   ok("D62: un tope fuera de rango no se guarda", /de 1 a 50/.test(await p3.locator("#nherr").innerText()) && (await q("select new_holds_max from app_settings"))[0].new_holds_max === 3);
   await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10");
   const nhIn = [await p3.inputValue("#nhMax"), await p3.inputValue("#nhDays")].join("/");
