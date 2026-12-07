@@ -239,7 +239,36 @@ hid = rh[0][0]["booking_ids"][0]
 q("update bookings set hold_expires_at = now() - interval '1 minute' where id=%s", (hid,))
 q("select expire_holds(null)", role="service_role")
 ok("pago no completado: el horario se libera", q("select status from bookings where id=%s", (hid,))[0][0] == "expired")
-ok("demasiados holds bloqueados", True)
+# anti-abuso (P0): los dos topes de book_slot, con filas puestas a mano para no depender de los horarios libres
+cab = mkuser("acapara@test.ar", "Acapara Horarios")
+far = dt.datetime.combine(d1 + dt.timedelta(days=200), dt.time(10, 0), tz)
+fake_n = [0]
+def fake(n, status, hold_min, ago_h=0):
+    for _ in range(n):
+        t = far + dt.timedelta(hours=fake_n[0]); fake_n[0] += 1
+        r = q("insert into bookings (provider_id, client_id, source, status, starts_at, ends_at, price, hold_expires_at, created_at) values (%s,%s,'app',%s,%s,%s,1000, now() + make_interval(mins => %s), now() - make_interval(hours => %s))",
+          (pid2, cab, status, t, t + dt.timedelta(minutes=30), hold_min, ago_h))
+        assert not err(r), r
+def try_book():
+    return q("select book_slot(%s, %s, 0, 0, 'mp')", (svc_u, st3), uid=cab)
+fake(4, "hold", 10)
+r4 = try_book()
+ok("con 4 reservas sin pagar todavía puede reservar", not err(r4), str(r4))
+if not err(r4): q("delete from bookings where id = any(%s)", (r4[0][0]["booking_ids"],))
+fake(1, "hold", 10)
+ok("con 5 reservas sin pagar abiertas: too_many_holds", err(try_book(), "too_many_holds"))
+q("update bookings set hold_expires_at = now() - interval '1 minute' where client_id=%s", (cab,))
+ok("las reservas vencidas no cuentan para too_many_holds", not err(try_book(), "too_many_holds"))
+q("delete from bookings where client_id=%s", (cab,))
+fake(19, "expired", -1)
+r19 = try_book()
+ok("con 19 intentos en 24 h todavía puede reservar", not err(r19), str(r19))
+if not err(r19): q("delete from bookings where id = any(%s)", (r19[0][0]["booking_ids"],))
+fake(1, "expired", -1)
+ok("con 20 intentos en 24 h: too_many_attempts", err(try_book(), "too_many_attempts"))
+q("update bookings set created_at = now() - interval '25 hours' where client_id=%s", (cab,))
+ok("los intentos de hace más de 24 h no cuentan", not err(try_book(), "too_many_attempts"))
+q("delete from bookings where client_id=%s", (cab,))
 
 # asistencia y ficha
 mid = q("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price) values (%s,'Juan Manual','Corte','manual','confirmed', now() - interval '2 hours', now() - interval '1 hour', 10000) returning id", (pid2,), uid=prov2)
