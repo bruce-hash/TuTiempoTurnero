@@ -57,7 +57,7 @@ jobs:
 
       - name: Cargar las bases (emulación de Supabase + TODO_EN_UNO.sql; una limpia para cada prueba)
         run: |
-          for db in tt tt_cobros tt_emails tt_push tt_conc ttload tt_emp; do
+          for db in tt tt_cobros tt_emails tt_push tt_conc ttload tt_emp tt_inv; do
             createdb $db
             psql -v ON_ERROR_STOP=1 -q -d $db -f pruebas/supabase_emulation.sql
             psql -v ON_ERROR_STOP=1 -q -d $db -f supabase/TODO_EN_UNO.sql
@@ -77,6 +77,9 @@ jobs:
 
       - name: test_empleados.py (F1 · integrantes, un carril por integrante, bloqueos del local, permisos)
         run: python3 pruebas/test_empleados.py "host=localhost port=5432 dbname=tt_emp user=postgres password=postgres"
+
+      - name: test_invitados.py (F3 · reservas sin cuenta · topes, enlaces, avisos, anonimización)
+        run: python3 pruebas/test_invitados.py "host=localhost port=5432 dbname=tt_inv user=postgres password=postgres"
 
       - name: test_concurrencia.py (reservas a la vez · un solo ganador, la que espera, pago tardío)
         run: python3 pruebas/test_concurrencia.py "host=localhost port=5432 dbname=tt_conc user=postgres password=postgres"
