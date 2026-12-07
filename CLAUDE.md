@@ -105,6 +105,11 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     sus turnos y los bloqueos del local; un día 🏖️ del local o suyo sin horarios); `slot_starts`/`slot_fits` conservan su
     firma y son el carril del titular; `next_free_slot` mira a todos los activos con algún servicio; `provider_busy` suma
     `staff_id`, `get_provider` suma `staff`, `my_bookings` suma `staff_id`/`staff_name` y `provider_occupancy` acepta `p_staff`.
+    Parte 2b (panel, solo por funciones con `my_provider()`): `staff_save` (alta/edición y servicios; hasta 20 activos,
+    nombre único entre activos), `staff_hours_save` (horario propio de una vez), `staff_set_active` (no con turnos futuros:
+    `staff_has_bookings` con la lista en DETAIL; no el último, `last_staff`) y `service_staff_set`. Ninguna cancela ni mueve
+    turnos: devuelven `affected` (los turnos futuros que quedaron afuera) y un servicio activo nunca queda sin nadie
+    (`service_without_staff`).
     Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
