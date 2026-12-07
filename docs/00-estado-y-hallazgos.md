@@ -448,3 +448,12 @@ ya hay turnos atendidos (`done`, por ejemplo cerrar *hoy* a la tarde), el bloque
 (`bookings_no_overlap_lane`) y toda la llamada falla: el local no se puede cerrar ese día. Viene de antes de F1. Arreglo
 previsto: el 🏖️ del local cubre el día menos lo ya atendido (como ya hace el de un integrante, en partes) y la prueba en
 `test_empleados.py`. Pedido de Bruno (7/12): después del frontend de empleados (3b).
+
+### H40 · Arreglos de Mercado Pago antes de las cuentas secundarias (R-D1, R-Q1, R-T3; cerrados el 7/12, D69)
+- **R-D1** (alta): la limpieza de llaves (`purge_mp_accounts`) no borra la de una cuenta con un cobro que `mp-reconcile`
+  todavía consulta (`mp_checkouts` sin cerrar, hasta 3 días), ni, si el cobro es viejo y no dice la cuenta, la de una cuenta
+  del mismo negocio. Migración `20261207230000_mp_purga_cobros_abiertos.sql`; prueba en `test_cobros.py`.
+- **R-Q1** (media): `mp-reconcile` sigue preguntando con las otras cuentas del negocio hasta encontrar el pago (antes paraba
+  en la primera que respondía, aunque no lo tuviera). Prueba en `pruebas/funciones/funciones.ts`.
+- **R-T3** (baja-media): `mp-refunds` renueva primero las llaves que cobran y las que vencen antes, hasta 60 por corrida, y
+  deja afuera las de solo devoluciones que ya vencieron con un error (su refresh_token no sirve). Prueba en `funciones.ts`.
