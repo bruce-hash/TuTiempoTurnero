@@ -93,6 +93,15 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (F2) e invitados (F3) completan el núcleo con `create or replace` de la MISMA firma (hasta entonces, invitado, celular,
     seña obligatoria e integrante dan `not_supported`). El cobro en MP se arma en `supabase/functions/_shared/preferencia.ts`
     (`openPreference`): quien llama valida los holds; el monto sale de la base.
+  - F1 · Empleados (D50, D55, D56, D68), parte 1 (base): cada negocio tiene integrantes (`provider_staff`; el titular,
+    `is_default`, lo crea un trigger al dar de alta el negocio; `user_id` previsto para cuentas de integrantes, sin grant),
+    `service_staff` (quién hace cada servicio; un servicio nuevo va a todos los activos), `staff_hours` (horario propio si
+    `own_hours`) y `booking_staff_log`. Todo turno de la app o a mano tiene `staff_id`; un bloqueo con `staff_id` null es de
+    todo el local. `bookings_no_overlap_lane` reemplaza a `bookings_no_overlap` (un carril por integrante más el del local) y
+    `bookings_staff_guard` completa el único integrante activo (con varios, `staff_required`) y frena un compromiso nuevo con
+    un integrante inactivo (`staff_unavailable` como `exclusion_violation` → `slot_taken`/devolución).
+    `bookings.charge_account_id` (D50): la cuenta que tiene que cobrar; null = la principal (en F1, siempre null).
+    Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
@@ -253,7 +262,7 @@ el registro. Una función nueva = vista + `data-act` + `registerClick(...)` en e
   `developer`. Nunca commit directo a `main`. Commits chicos, en español.
 - Si trabajás en un entorno aislado, hacé push de la rama al terminar y avisá el nombre.
 - Ningún bloque termina con pruebas en rojo. Antes de cerrar cada bloque corré, según lo que tocaste:
-  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
+  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_empleados.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
   Edge Functions o los cobros (Deno 2.1.4, Postgres y PostgREST); `npm run test:unidad`, `npm run test:crawl`,
   `npm run test:ancho`, `npm run test:clicks` y `npm run test:sin-demo` (frontend); `npm run test:e2e`, `npm run test:rutas`, `npm run test:captcha`, `npm run test:verificar`, `npm run test:pwa`, `npm run test:partes` y `npm run test:comparar` (navegador
   real, necesitan Postgres y PostgREST: ver abajo); `npm run test:htaccess` y `npm run test:litespeed` si tocás el

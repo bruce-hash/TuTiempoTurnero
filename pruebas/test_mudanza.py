@@ -43,9 +43,25 @@ q("insert into auth.users (email, raw_user_meta_data) values ('pendiente@test.ar
 # versión 31: gastos de TuTiempo y un mes cerrado del balance del admin (D44: pasan a gastos variables)
 q("insert into admin_expenses (day, concept, amount) values ('2026-03-05', 'Hosting viejo', 45000), ('2026-03-10', 'Publicidad', 80000)")
 q("insert into admin_closings (kind, period, commission, expenses) values ('month', '2026-03-01', 200000, 125000)")
+# versión 31 (F1): un negocio borrado con turnos pasados y uno activo con un servicio, turnos y un bloqueo
+borrado = q("insert into providers (slug, name, city_id, status) values ('borrado', '  ', %s, 'deleted') returning id", (city,))[0][0]
+svc31 = q("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Corte', 30, 1000) returning id", (con_id,))[0][0]
+for pid_, src, st, d in ((borrado, "manual", "done", 40), (borrado, "app", "done", 39), (con_id, "app", "confirmed", -3), (con_id, "manual", "confirmed", -4), (con_id, "block", "confirmed", -5)):
+    q("insert into bookings (provider_id, source, status, starts_at, ends_at) values (%s, %s, %s, now() - make_interval(days => %s), now() - make_interval(days => %s) + interval '30 minutes')",
+      (pid_, src, st, d, d))
 
 for m in resto:
     q(m.read_text())
+
+ok("F1: cada negocio queda con un solo titular, también el borrado (inactivo y con nombre aunque el suyo esté vacío)",
+   q("select count(*) from providers p where (select count(*) from provider_staff s where s.provider_id = p.id and s.is_default) <> 1")[0][0] == 0
+   and q("select active, name from provider_staff where provider_id = %s", (borrado,))[0] == (False, "Titular"))
+ok("F1: ningún turno de la app o a mano queda sin integrante; los bloqueos quedan de todo el local",
+   q("select count(*) from bookings where source in ('app','manual') and staff_id is null")[0][0] == 0
+   and q("select count(*) from bookings where source = 'block' and staff_id is not null")[0][0] == 0
+   and q("select count(*) from bookings where provider_id = %s and staff_id is not null", (borrado,))[0][0] == 2)
+ok("F1: el servicio de antes va al titular", q("select count(*) from service_staff ss join provider_staff s on s.id = ss.staff_id and s.is_default where ss.service_id = %s", (svc31,))[0][0] == 1)
+ok("F1: todos los turnos de antes quedan sin cuenta que cobra (null = la principal)", q("select count(*) from bookings where charge_account_id is not null")[0][0] == 0)
 
 acc = {pid: q("select status, access_token, refresh_token, last_error, disconnected_at is not null from mp_accounts where provider_id = %s", (pid,))
        for pid in (con_id, sin_id, desc)}
@@ -103,6 +119,10 @@ ok("las migraciones se pueden volver a correr: la cuenta reconectada sigue cobra
    and q("select count(*) from provider_settings where setup_done <> '{1,2,3,4,5}'")[0][0] == 0)
 ok("D44: los gastos fijos precargados no se duplican al volver a correr las migraciones",
    q("select count(*) from admin_fixed_expenses")[0][0] == 4 and q("select count(*) from admin_expenses")[0][0] == 2)
+ok("F1: al volver a correr, sigue un titular por negocio, la constraint por integrante y no vuelve la vieja",
+   q("select count(*) from provider_staff")[0][0] == q("select count(*) from providers")[0][0]
+   and q("select count(*) from pg_constraint where conname = 'bookings_no_overlap_lane'")[0][0] == 1
+   and q("select count(*) from pg_constraint where conname = 'bookings_no_overlap'")[0][0] == 0)
 
 print("TODO OK" if not F else f"{F} FALLAS")
 sys.exit(1 if F else 0)
