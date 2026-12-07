@@ -117,7 +117,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     Parte 2c-2: `block_days(..., p_staff)` (vacaciones de un integrante, D68 (4): con turnos confirmados en esos días,
     `staff_has_bookings` con la lista y no bloquea; si no, vencen sus reservas en pago y su 🏖️ va en su carril sin pisar los
     bloqueos del local; nunca cancela) y `offer_slot(..., p_staff)` (una oferta es de un integrante; sin elegir, el único
-    activo, si no `staff_required`; `my_messages` trae `slot.staff_id`/`staff_name`).
+    activo, si no `staff_required`; `my_messages` trae `slot.staff_id`/`staff_name`). Cerrar todo el local no borra las vacaciones de
+    un integrante: quedan dormidas (`expired`) y `bookings_block_reopen` las reactiva si el local reabre ese día.
     Parte 3 (reserva): `book_slot(..., p_staff)` → `book_slot_core` con integrante: uno elegido (activo y que haga el
     servicio: `bad_staff`/`staff_unavailable`) o «Cualquiera» con `staff_candidates` (D55/D56: la principal si hace el
     servicio y está libre; si no, menos minutos ocupados ese día y después el orden de alta; si se ocupa en ese instante,
