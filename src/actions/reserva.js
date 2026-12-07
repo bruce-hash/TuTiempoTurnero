@@ -12,6 +12,7 @@ import { refreshPrices } from "../lib/precios.js";
 import { pr } from "../lib/prestadores.js";
 import { pickSvc, selAdds, selDur, selPrice } from "../lib/servicios.js";
 import { cfg, freed, happyAt, priceAt, seriesDates, skey, slotsFor, uname } from "../lib/turnero.js";
+import { conQuien, pickedStaff, staffActive, staffName } from "../lib/equipo.js";
 import { S } from "../state.js";
 import { store } from "../store.js";
 import { go, render } from "../ui/render.js";
@@ -165,7 +166,7 @@ registerClick("reservarT", (ev, el, act) => {
   // D33: una cuenta de negocio no reserva
   if (isBusiness()) {
     const svc = (pr(S.pid).svcs || [])[S.svc];
-    return blockBusiness(el, { a: "reservar", pid: S.pid, svc: String(skey(svc)), day: S.slot.date, time: S.slot.time });
+    return blockBusiness(el, { a: "reservar", pid: S.pid, svc: String(skey(svc)), day: S.slot.date, time: S.slot.time, con: pickedStaff(pr(S.pid), svc) });
   }
   S.rep = 0;
   if (S.user) {
@@ -177,7 +178,7 @@ registerClick("reservarT", (ev, el, act) => {
   } else {
     // sin sesión: la ventana de ingreso con el ticket del horario elegido; al ingresar sigue directo al pago
     const svc = (pr(S.pid).svcs || [])[S.svc];
-    openAuth(el, { pending: { a: "reservar", pid: S.pid, svc: String(skey(svc)), day: S.slot.date, time: S.slot.time } });
+    openAuth(el, { pending: { a: "reservar", pid: S.pid, svc: String(skey(svc)), day: S.slot.date, time: S.slot.time, con: pickedStaff(pr(S.pid), svc) } });
   }
 });
 // anotarse en la lista de espera de ese día (también lo usa la acción pendiente al ingresar). AUD-DA-13: hoy nadie
@@ -254,7 +255,15 @@ registerClick("reprog", (ev, el, act) => {
   );
   S.day = booking.date;
   S.slot = null;
+  // F1: arranca con la misma persona (puede elegir otra)
+  S.staffPick = { pid: booking.pid, id: booking.staff == null ? null : booking.staff };
   go("perfil", booking.pid);
+});
+// F1 · «¿Con quién?»: la persona (o «Cualquiera»); el horario elegido se vuelve a elegir con sus horarios
+registerClick("pickStaff", (ev, el, act) => {
+  S.staffPick = { pid: S.pid, id: el.dataset.id ? +el.dataset.id : null };
+  S.slot = null;
+  render();
 });
 registerClick("reprogCancel", (ev, el, act) => {
   const id = S.reprog;
@@ -262,6 +271,19 @@ registerClick("reprogCancel", (ev, el, act) => {
   S.turnoId = id;
   go("turnoOk");
 });
+// demo: quién atiende un turno nuevo. La elegida; con «Cualquiera», la primera del orden del equipo que lo tiene libre
+// (en la base, staff_candidates: la principal si está libre, si no la menos ocupada ese día). Sin equipo, null (el titular)
+function demoStaff(prov, who, date, time, dur, ignoreId) {
+  if (typeof who == "number") {
+    return who;
+  }
+  if (!Array.isArray(who)) {
+    return null;
+  }
+  const order = staffActive(prov.id).filter((st) => who.includes(st.id));
+  const free = order.find((st) => slotsFor(prov.id, date, dur, ignoreId, true, false, st.id).list.some((slot) => slot.free && slot.time === time));
+  return free ? free.id : null;
+}
 // confirmar la reserva. En vivo, liveBook; en la demo se crea acá (o se mueve, si es una reprogramación),
 // con la serie si se repite (los ocupados se saltean) y el pago con seña, efectivo o premio de sellos
 registerSubmit("fTurno", (ev) => {
@@ -279,7 +301,8 @@ registerSubmit("fTurno", (ev) => {
   const dur = selDur(prov);
   const base = selPrice(prov);
   const addons = selAdds(prov).map((addon) => addon.slice(0, 3));
-  if (!slotsFor(prov.id, S.slot.date, dur, S.reprog).list.some((slot) => slot.free && slot.time === S.slot.time)) {
+  const who = conQuien(prov);
+  if (!slotsFor(prov.id, S.slot.date, dur, S.reprog, false, false, who).list.some((slot) => slot.free && slot.time === S.slot.time)) {
     S.slot = null;
     toast("Ese horario se acaba de ocupar. Elegí otro.");
     go("perfil", prov.id);
@@ -292,13 +315,21 @@ registerSubmit("fTurno", (ev) => {
     booking.time = S.slot.time;
     booking.disc = happyAt(prov.id, booking.date, toMin(booking.time));
     booking.moved = true;
+    booking.staff = demoStaff(prov, who, booking.date, booking.time, dur, booking.id);
     S.turnoId = booking.id;
     S.reprog = null;
   } else {
     const price = priceAt(prov.id, base, S.slot.date, S.slot.time);
     const user = uname();
+    // F1: la persona que lo atiende (la elegida o, con «Cualquiera», como staff_candidates); la serie va toda con la misma
+    let staff;
     const makeBooking = (date, paid, series) => {
+      if (staff === undefined) {
+        staff = demoStaff(prov, who, date, S.slot.time, dur);
+      }
       const booking = {
+        staff: staff,
+        staffName: staff == null ? "" : staffName(prov.id, staff),
         id: store.BID++,
         pid: prov.id,
         cat: svc[3],
@@ -351,7 +382,7 @@ registerSubmit("fTurno", (ev) => {
       let made = 0;
       let skipped = 0;
       seriesDates(S.slot.date, S.rep, 3).forEach((date) => {
-        if (slotsFor(prov.id, date, dur, null, true).list.some((slot) => slot.free && slot.time === S.slot.time)) {
+        if (slotsFor(prov.id, date, dur, null, true, false, staff == null ? undefined : staff).list.some((slot) => slot.free && slot.time === S.slot.time)) {
           const booking = makeBooking(date, payNow(prov.id, priceAt(prov.id, base, date, S.slot.time), user), seriesId);
           booking.pay = first.pay;
           made++;

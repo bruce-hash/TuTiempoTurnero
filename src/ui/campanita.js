@@ -31,9 +31,11 @@ export function msgAction(msg) {
     if (!slot || slot.date + " " + slot.time <= TODAY() + " " + nowHM()) {
       return '<span class="hint">Ese horario ya pasó</span>';
     }
-    return btn(`data-act="offerBook" data-id="${esc(String(msg.pid))}" data-d="${esc(slot.date)}"`, "Reservar", "btn-pri");
+    return btn(`data-act="offerBook" data-id="${esc(String(msg.pid))}" data-d="${esc(slot.date)}" data-st="${slot.staff == null ? "" : esc(String(slot.staff))}"`, "Reservar", "btn-pri");
   }
-  const booking = msg.ref && ["conf", "r24", "r2", "rev", "cancel"].includes(msg.kind) ? store.BOOK.find((item) => item.mine && String(item.id) === String(msg.ref)) : null;
+  // F1: el aviso «ahora es con …» (reassign) lleva el turno al principio de su ref (turno-integrante-momento)
+  const ref = msg.kind === "reassign" && msg.ref ? String(msg.ref).split("-")[0] : msg.ref;
+  const booking = ref && ["conf", "r24", "r2", "rev", "cancel", "reassign"].includes(msg.kind) ? store.BOOK.find((item) => item.mine && String(item.id) === String(ref)) : null;
   if (booking && msg.kind === "rev") {
     if (booking.reviewed) {
       return '<span class="hint">✓ Ya calificaste</span>';

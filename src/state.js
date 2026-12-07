@@ -116,6 +116,8 @@ export const fresh = () => ({
   bkStaff: null,
   dbStaff: null,
   reasOpen: null,
+  // 3b-3: «¿Con quién?» del cliente: { pid, id } (id null: «Cualquiera»)
+  staffPick: null,
   newT: 0,
   hErr: null,
   walk: [],

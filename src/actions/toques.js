@@ -7,6 +7,7 @@ import { TODAY, addDays, dkey, pad } from "../lib/fechas.js";
 import { ME, pr } from "../lib/prestadores.js";
 import { pickSvc, selDur } from "../lib/servicios.js";
 import { cfg, freeCount, slotsFor } from "../lib/turnero.js";
+import { conQuien } from "../lib/equipo.js";
 import { S } from "../state.js";
 import { go, render, renderSmooth } from "../ui/render.js";
 import { toast } from "../ui/toast.js";
@@ -261,8 +262,8 @@ document.addEventListener("click", (ev) => {
     const week = days.slice(S.wk * 7, S.wk * 7 + 7);
     const dur = selDur(pr(S.pid));
     S.day =
-      week.find((day) => freeCount(S.pid, day, dur, S.reprog) > 0) ||
-      week.find((day) => !slotsFor(S.pid, day, dur).closed) ||
+      week.find((day) => freeCount(S.pid, day, dur, S.reprog, conQuien(pr(S.pid))) > 0) ||
+      week.find((day) => !slotsFor(S.pid, day, dur, undefined, false, false, conQuien(pr(S.pid))).closed) ||
       week[0];
     S.slot = null;
     render();

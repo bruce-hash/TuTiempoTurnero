@@ -146,7 +146,7 @@ export function vTurnoOk() {
      S.justBooked
        ? `<div class="booked"><div class="bk-ic">✓</div><b class="bk-h">¡Listo! Tenés turno</b>
      <p class="bk-when">${esc(longLabel(booking.date))}<br><span>${booking.time} h</span></p>
-     <p class="bk-svc">${esc(booking.svc)}${(booking.addons || []).length ? " + " + (booking.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""} · ${booking.dur} min</p>
+     <p class="bk-svc">${esc(booking.svc)}${(booking.addons || []).length ? " + " + (booking.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""} · ${booking.dur} min${booking.staffName ? ` · con ${esc(booking.staffName)}` : ""}</p>
      <p style="margin:0">en <b>${esc(prov.name)}</b> · ${esc(prov.addr)}</p>
      <p class="bk-must">${booking.pay === "reward" ? `${ic("premio")} Canjeaste tu premio: este turno es gratis` : booking.pay === "cash" ? `Pagaste la seña de ${money(booking.paid)}${booking.fee || booking.mpFee ? ` + ${money((booking.fee || 0) + (booking.mpFee || 0))} de ${booking.mpFee ? "comisiones" : "comisión"}` : ""} de tu ${esc(booking.svc)}${booking.price > booking.paid ? ` · el resto (${money(booking.price - booking.paid)}) en efectivo en el local` : ""}` : `Pagaste ${money(booking.paid)}${booking.fee || booking.mpFee ? ` + ${money((booking.fee || 0) + (booking.mpFee || 0))} de ${booking.mpFee ? "comisiones" : "comisión"}` : ""} de tu ${esc(booking.svc)} con Mercado Pago${booking.price > booking.paid ? ` · en el local: ${money(booking.price - booking.paid)}` : ""}`}</p>
      ${S.seriesMsg ? `<p class="note" style="margin:6px 0 0">${esc(S.seriesMsg)}</p>` : ""}

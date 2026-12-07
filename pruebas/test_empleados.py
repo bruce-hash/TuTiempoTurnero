@@ -480,6 +480,21 @@ ok("las funciones internas de la reserva no las llama nadie de afuera",
            for fn in ("public.staff_candidates(bigint,bigint,timestamp,int)",
                       "public.charge_account_for(bigint,bigint,boolean,bigint,timestamptz,timestamptz,bigint)")))
 
+# ---------- D68 (15): al borrarse el negocio se borran los nombres de su equipo ----------
+own6 = mkuser("own6@emp.ar", "Dueña Seis")
+pid6, _ = negocio(own6, "Estudio Seis", "30000006", "2284000006")
+sv6 = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Corte', 30, 10000) returning id", (pid6,), uid=own6)
+romi = int(one("select (staff_save(null, 'Romi', 1, %s))->>'id'", ([sv6],), uid=own6))
+c6 = mkuser("c6b@emp.ar", "Cliente Seis")
+rb = got(book(c6, sv6, 11, staff=romi))
+mine = lambda: {b["id"]: b.get("staff_name") for b in one("select my_bookings()", uid=c6)}
+ok("Mis turnos dice con quién (el nombre como lo cargó el negocio)", isinstance(rb, dict) and mine().get(rb["booking_ids"][0]) == "Romi", rb)
+q("select delete_my_provider()", uid=own6)
+ok("al borrar el negocio, los nombres del equipo se borran y nadie queda activo",
+   q("select distinct name, active from provider_staff where provider_id = %s", (pid6,)) == [("Profesional", False)],
+   q("select name, active from provider_staff where provider_id = %s", (pid6,)))
+ok("…y Mis turnos ya no devuelve el nombre", mine().get(rb["booking_ids"][0]) is None, mine())
+
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
 ok("otro dueño no ve los integrantes ajenos ni sus servicios",

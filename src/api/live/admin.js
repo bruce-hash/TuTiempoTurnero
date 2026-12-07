@@ -14,6 +14,7 @@ import { S } from "../../state.js";
 import { render } from "../../ui/render.js";
 import { store } from "../../store.js";
 import { avatarUrl } from "../../ui/fotos.js";
+import { pickedStaff } from "../../lib/equipo.js";
 
 // 13/11: abre el cobro en Mercado Pago para estos turnos (en espera de pago) y va a pagar. Si no se puede, el error lleva
 // el motivo que devuelve mp-create-preference (errores.js lo muestra): antes todo terminaba en «Algo salió mal».
@@ -159,7 +160,8 @@ export const liveAdmin = {
       kind: msg.kind || "msg",
       ref: msg.ref || null,
       // 4/11 · Bloque 3: el horario de un turno ofrecido (kind "offer"), en hora de Argentina
-      slot: msg.slot && msg.slot.starts ? { ...isoToLocal(msg.slot.starts), to: isoToLocal(msg.slot.ends).time } : null,
+      // F1: con quién es el turno ofrecido (null si esa persona ya no atiende)
+      slot: msg.slot && msg.slot.starts ? { ...isoToLocal(msg.slot.starts), to: isoToLocal(msg.slot.ends).time, staff: msg.slot.staff_id || null } : null,
     }));
   },
   // Reserva: book_slot crea el turno (y los repetidos) en espera de pago con los montos que calcula la base. Si no hay
@@ -193,6 +195,8 @@ export const liveAdmin = {
           p_addons: addonIds,
           // E-19: las respuestas a las preguntas previas del rubro (la base las vuelve a limpiar)
           p_intake: cleanIntake(svc[3], S.intake),
+          // F1: la persona elegida en «¿Con quién?» (null: «Cualquiera», la base elige)
+          p_staff: pickedStaff(prov, svc),
         }),
       );
     } catch (err) {

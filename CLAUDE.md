@@ -140,6 +140,13 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     horario y el de días van «Para» todo el negocio o una persona (`block_days` con `p_staff`: si tiene turnos esos días,
     primero se pasan o se cancelan) y «Pasárselo a otra persona del equipo» en el detalle (`booking_reassign`). Las ofertas
     llevan su integrante (`offer_slot` con `p_staff`; la clave de lo ofrecido también).
+    Parte 3 (cliente): «¿Con quién?» en el turnero (`S.staffPick`, `conQuien`/`pickedStaff` en `equipo.js`; una lista en
+    `slotsFor` es «Cualquiera»: la unión de los horarios de quienes hacen el servicio), «Lo hacen …» en cada servicio, «Con …»
+    en la confirmación (`con=` en `/reservar` y en la reserva pendiente), `book_slot` con `p_staff`, «con …» en Mis turnos
+    (`my_bookings.staff_name`, sin el de un negocio borrado), la oferta «Reservar» arranca con su integrante, el aviso
+    «ahora es con …» lleva a «Ver turno» y `{profesional}` en los mensajes. /privacidad suma «Personas que atienden en cada
+    negocio» (D68 (15), a revisar con el abogado: `docs/11-legales.md`); al borrarse el negocio, los nombres se borran
+    (`provider_teardown`).
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

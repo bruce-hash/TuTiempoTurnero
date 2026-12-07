@@ -252,6 +252,8 @@ registerClick("verTurno", (ev, el, act) => {
 registerClick("offerBook", (ev, el, act) => {
   S.svc = 0;
   S.slot = null;
+  // F1: el turno ofrecido es de una persona del equipo: arranca con ella
+  S.staffPick = { pid: +el.dataset.id, id: el.dataset.st ? +el.dataset.st : null };
   go("perfil", el.dataset.id);
   S.day = /^\d{4}-\d\d-\d\d$/.test(el.dataset.d || "") ? el.dataset.d : null;
   render();

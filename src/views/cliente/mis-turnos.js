@@ -14,7 +14,7 @@ function vMisTurnosBase() {
   const upcoming = myUpcoming();
   const cardOf = (booking) => {
     const prov = pr(booking.pid);
-    return `<button class="tcard seg-${booking.cat || prov.cats[0]}" data-act="verTurno" data-id="${booking.id}"><div class="tdate"><span>${esc(dayLabel(booking.date, true))}</span><b>${booking.time}</b></div><div class="tc-m"><b>${esc(prov.name)}</b><span>${esc(booking.svc)}</span><span>${ic("ubicacion")} ${esc(prov.addr)}</span><span class="chip ok">✓ Confirmado</span>${booking.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : booking.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio</span>` : ""}</div><span class="tc-go">›</span></button>`;
+    return `<button class="tcard seg-${booking.cat || prov.cats[0]}" data-act="verTurno" data-id="${booking.id}"><div class="tdate"><span>${esc(dayLabel(booking.date, true))}</span><b>${booking.time}</b></div><div class="tc-m"><b>${esc(prov.name)}</b><span>${esc(booking.svc)}${booking.staffName ? ` · con ${esc(booking.staffName)}` : ""}</span><span>${ic("ubicacion")} ${esc(prov.addr)}</span><span class="chip ok">✓ Confirmado</span>${booking.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : booking.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio</span>` : ""}</div><span class="tc-go">›</span></button>`;
   };
   // 7/11 · Bloque 5: sin la lista de «Anteriores» (los turnos quedan en la base; el pedido de reseña llega por la
   // campanita y se deja en el perfil del profesional). En la compu: próximos a la izquierda y los sellos a la derecha

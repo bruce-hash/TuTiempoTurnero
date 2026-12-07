@@ -116,6 +116,8 @@ ok("D34: charge_parts(seña, precio, …) de la base hace la misma cuenta y book
 const now = Date.now();
 const res = { a: "reservar", pid: 7, svc: "12", day: "2026-11-03", time: "09:30", at: now };
 ok("pendiente: una reserva válida pasa entera", JSON.stringify(cleanPending(res)) === JSON.stringify({ a: "reservar", at: now, pid: 7, svc: "12", day: "2026-11-03", time: "09:30" }));
+ok("pendiente: F1, con quién (el id del integrante) viaja; otra cosa no",
+  cleanPending({ ...res, con: 702 }).con === 702 && cleanPending({ ...res, con: "702" }).con === 702 && !("con" in cleanPending({ ...res, con: "Lucía" })));
 ok("pendiente: seguir y lista solo llevan lo suyo", JSON.stringify(cleanPending({ a: "seguir", pid: "7", day: "x", at: now, extra: 1 })) === JSON.stringify({ a: "seguir", at: now, pid: 7 })
   && JSON.stringify(cleanPending({ a: "lista", pid: 7, day: "2026-11-03", at: now })) === JSON.stringify({ a: "lista", at: now, pid: 7, day: "2026-11-03" }));
 ok("pendiente: negocio no lleva prestador", JSON.stringify(cleanPending({ a: "negocio", pid: 9, at: now })) === JSON.stringify({ a: "negocio", at: now }));

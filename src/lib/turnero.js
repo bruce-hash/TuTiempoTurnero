@@ -8,7 +8,7 @@ import { S } from "../state.js";
 import { store } from "../store.js";
 import { notif } from "../ui/toast.js";
 import { ic } from "./iconos.js";
-import { inLane, laneOf, soleStaff, staffCfg } from "./equipo.js";
+import { hasTeam, inLane, laneOf, soleStaff, staffActive, staffCfg } from "./equipo.js";
 
 // Franja horaria de un turno de atención (mañana o tarde).
 export const R = (enabled, start, end) => ({
@@ -156,10 +156,17 @@ export function holidayClosed(pid, date) {
 // Horarios de un día para un servicio de `dur` minutos: libres u ocupados (contando el descanso entre turnos) y con
 // el descuento de happy hour. Si el día está cerrado, devuelve el motivo. ownAgenda: el profesional agenda a mano (un
 // feriado cerrado no le impide cargar un turno: lo decide él).
-// staff (F1, 3b-2): el integrante (su horario y su carril, como staff_slot_starts en la base). Sin elegir, el único
-// activo; con equipo y sin elegir, lo de antes (todo el negocio).
+// staff (F1): el integrante (su horario y su carril, como staff_slot_starts en la base). Una lista de integrantes es
+// «Cualquiera»: un horario está libre si alguno lo tiene libre (como staff_candidates). Sin decir nada (undefined), el
+// único activo o, con equipo, cualquiera de los activos; null, todo el negocio junto.
 export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda, staff) {
-  const sid = staff != null ? staff : soleStaff(pid);
+  if (staff === undefined && hasTeam(pid)) {
+    staff = staffActive(pid).map((st) => st.id);
+  }
+  if (Array.isArray(staff)) {
+    return slotsAny(pid, date, dur, ignoreId, anyDate, ownAgenda, staff);
+  }
+  const sid = staff != null ? staff : staff === null ? null : soleStaff(pid);
   const conf = sid != null ? staffCfg(pid, sid) : cfg(pid);
   const dow = /* @__PURE__ */ new Date(date + "T12:00:00").getDay();
   if (!conf.on) {
@@ -241,12 +248,33 @@ export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda, staff) {
     list: list,
   };
 }
-export const freeCount = (pid, date, dur, ignoreId) => slotsFor(pid, date, dur, ignoreId).list.filter((slot) => slot.free).length;
-export function nextFree(pid, dur, ig) {
+// «Cualquiera» (una lista de integrantes): la unión de los horarios de cada uno. Cerrado solo si lo está para todos
+function slotsAny(pid, date, dur, ignoreId, anyDate, ownAgenda, crew) {
+  if (!crew.length) {
+    return { closed: true, reason: "Nadie del equipo hace este servicio", list: [] };
+  }
+  const each = crew.map((sid) => slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda, sid));
+  const open = each.filter((res) => !res.closed);
+  if (!open.length) {
+    return each[0];
+  }
+  const byTime = new Map();
+  open.forEach((res) =>
+    res.list.forEach((slot) => {
+      const have = byTime.get(slot.time);
+      if (!have || (slot.free && !have.free)) {
+        byTime.set(slot.time, slot);
+      }
+    }),
+  );
+  return { closed: false, list: [...byTime.values()].sort((a, b) => toMin(a.time) - toMin(b.time)) };
+}
+export const freeCount = (pid, date, dur, ignoreId, staff) => slotsFor(pid, date, dur, ignoreId, false, false, staff).list.filter((slot) => slot.free).length;
+export function nextFree(pid, dur, ig, staff) {
   const conf = cfg(pid);
   for (let day = 0; day < conf.ahead; day++) {
     const date = dkey(addDays(day));
-    const slot = slotsFor(pid, date, dur, ig).list.find((item) => item.free);
+    const slot = slotsFor(pid, date, dur, ig, false, false, staff).list.find((item) => item.free);
     if (slot) {
       return {
         date: date,

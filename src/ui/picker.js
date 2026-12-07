@@ -3,7 +3,8 @@ import { esc } from "../lib/dom.js";
 import { DOW, MESES, TODAY, addDays, dayLabel, dkey, longLabel, toMin } from "../lib/fechas.js";
 import { isFol, noSlots } from "../lib/prestadores.js";
 import { selDur } from "../lib/servicios.js";
-import { cfg, cli, freeCount, nextFree, slotsFor } from "../lib/turnero.js";
+import { cfg, cli, freeCount, nextFree, skey, slotsFor } from "../lib/turnero.js";
+import { conQuien, hasTeam, whoDoes } from "../lib/equipo.js";
 import { S } from "../state.js";
 import { store } from "../store.js";
 import { myStamps, stampGoal } from "./sellos.js";
@@ -34,6 +35,22 @@ export const canRedeemSvc = (prov, svc) => {
 // solo en los servicios con la tarjeta llena del cliente.
 export const rewardOnly = (prov) => prov.canCharge === false;
 export const bookable = (prov) => !noSlots(prov) && cfg(prov.id).on && (!rewardOnly(prov) || canRedeemSvc(prov, prov.svcs[S.svc]));
+// F1 · «¿Con quién?» (D55, D68): con equipo, «Cualquiera» o una persona de las que hacen el servicio elegido (el nombre
+// como lo cargó el negocio). Si lo hace una sola, se dice quién y no hay nada que elegir.
+function staffPicker(prov, who) {
+  if (!hasTeam(prov.id)) {
+    return "";
+  }
+  const crew = whoDoes(prov.id, skey(prov.svcs[S.svc]));
+  if (crew.length <= 1) {
+    return crew.length ? `<p class="note conq-one">Lo hace ${esc(crew[0].name)}.</p>` : "";
+  }
+  const chip = (id, label) =>
+    `<button type="button" data-act="pickStaff" data-id="${id == null ? "" : id}" aria-pressed="${id == null ? Array.isArray(who) : who === id}">${esc(label)}</button>`;
+  return `<div class="conq"><p class="pk-gl">¿Con quién?</p><div class="fchips fchips-wrap" role="group" aria-label="¿Con quién?">${chip(null, "Cualquiera")}${crew
+    .map((st) => chip(st.id, st.name))
+    .join("")}</div></div>`;
+}
 // selector de día y horario: semanas de 7 días hasta conf.ahead, horarios libres por franja,
 // primer turno libre, happy hour y lista de espera si el día está lleno
 export function vPicker(prov) {
@@ -56,8 +73,10 @@ export function vPicker(prov) {
   for (let offset = 0; offset < conf.ahead; offset++) {
     days.push(dkey(addDays(offset)));
   }
+  // F1 (3b-3): con equipo, los horarios de quien eligió o de cualquiera que haga el servicio
+  const who = conQuien(prov);
   if (!S.day || !days.includes(S.day)) {
-    S.day = days.find((day) => freeCount(prov.id, day, dur, S.reprog) > 0) || days[0];
+    S.day = days.find((day) => freeCount(prov.id, day, dur, S.reprog, who) > 0) || days[0];
     S.wk = Math.floor(days.indexOf(S.day) / 7);
   }
   const weeks = Math.ceil(days.length / 7);
@@ -71,13 +90,13 @@ export function vPicker(prov) {
     first.getMonth() === last.getMonth()
       ? MESES[first.getMonth()] + " " + first.getFullYear()
       : MESES[first.getMonth()].slice(0, 3) + " – " + MESES[last.getMonth()].slice(0, 3) + " " + last.getFullYear();
-  const daySlots = slotsFor(prov.id, S.day, dur, S.reprog);
+  const daySlots = slotsFor(prov.id, S.day, dur, S.reprog, false, false, who);
   const free = daySlots.list.filter((slot) => slot.free);
   const taken = daySlots.list.length - free.length;
   if (S.slot && (S.slot.date !== S.day || !free.some((slot) => slot.time === S.slot.time))) {
     S.slot = null;
   }
-  const firstFree = nextFree(prov.id, dur, S.reprog);
+  const firstFree = nextFree(prov.id, dur, S.reprog, who);
   const onWaitlist = store.WAIT.some((wait) => {
     var user;
     return wait.pid == prov.id && wait.date === S.day && wait.user === ((user = S.user) == null ? void 0 : user.email);
@@ -100,10 +119,11 @@ export function vPicker(prov) {
   return `<section class="picker">
    <div class="pk-head"><p class="lbl" style="margin:0">2 · Elegí día y horario <span class="hint">· próximos ${conf.ahead} días</span></p>
     ${firstFree ? `<button class="quick" data-quick="${firstFree.date}|${firstFree.time}">${ic("ofertaflash")} Primer turno: <b>${esc(dayLabel(firstFree.date))} ${firstFree.time}</b>${firstFree.disc ? ` <i>-${firstFree.disc}%</i>` : ""}</button>` : ""}</div>
+   ${staffPicker(prov, who)}
    <div class="pk-month"><button class="pk-nav" data-wk="-1" ${S.wk === 0 ? "disabled" : ""} aria-label="Semana anterior">‹</button><b>${monthLabel}</b><button class="pk-nav" data-wk="1" ${S.wk >= weeks - 1 ? "disabled" : ""} aria-label="Semana siguiente">›</button></div>
    <div class="wk" role="listbox" aria-label="Días">${weekDays
      .map((day) => {
-       const slots = slotsFor(prov.id, day, dur, S.reprog);
+       const slots = slotsFor(prov.id, day, dur, S.reprog, false, false, who);
        const freeN = slots.list.filter((slot) => slot.free).length;
        const total = slots.list.length || 1;
        const date = /* @__PURE__ */ new Date(day + "T12:00:00");
