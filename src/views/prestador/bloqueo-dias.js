@@ -2,7 +2,7 @@ import { api } from "../../api/index.js";
 import { LIVE } from "../../config.js";
 import { money } from "../../lib/dinero.js";
 import { esc } from "../../lib/dom.js";
-import { TODAY, addDays, dayLabel, dayWord, dkey, fromMin } from "../../lib/fechas.js";
+import { TODAY, addDays, dayLabel, dayWord, dkey, fromMin, toMin } from "../../lib/fechas.js";
 import { ME, pr } from "../../lib/prestadores.js";
 import { busy, cfg, isDayBlock, ranges } from "../../lib/turnero.js";
 import { activeId, hasTeam, inLane, laneOf, staffActive, staffCfg, staffName } from "../../lib/equipo.js";
@@ -34,7 +34,9 @@ export function vDayBlocks() {
   const runs = [];
   blocks.forEach((block) => {
     const last = runs[runs.length - 1];
-    if (last && last.why === block.svc && last.staff == laneOf(pid, block) && nextOpen(last.to) === block.date) {
+    // un día puede estar en partes (lo ya atendido queda afuera, H39): las partes del mismo día van juntas
+    if (last && last.why === block.svc && last.staff == laneOf(pid, block) && (last.to === block.date || nextOpen(last.to) === block.date)) {
+      if (last.to !== block.date) last.days++;
       last.to = block.date;
       last.ids.push(block.id);
     } else {
@@ -44,6 +46,7 @@ export function vDayBlocks() {
         why: block.svc,
         staff: laneOf(pid, block),
         ids: [block.id],
+        days: 1,
       });
     }
   });
@@ -83,7 +86,7 @@ export function vDayBlocks() {
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px"><button type="button" class="btn btn-ghost" data-act="dbAskNo">Volver</button><button type="button" class="btn btn-bad" data-act="dbConfirm">Bloquear y cancelar</button></div></div>`
        : '<button class="btn btn-pri btn-block" type="submit">Bloquear días</button>'
    }
-   ${runs.length ? `<p class="lbl" style="margin-top:14px">Próximos días bloqueados</p><ul class="ag">${runs.map((run) => `<li><span class="ag-t">${ic("descanso")}</span><div><b>${esc(dayLabel(run.from))}${run.to !== run.from ? ` al ${esc(dayLabel(run.to))}` : ""}</b><span>${esc(run.why.replace(/^🏖️\s*/, ""))}${hasTeam(pid) || run.staff != null ? ` · ${run.staff == null ? "Todo el negocio" : esc(staffName(pid, run.staff))}` : ""} · ${run.ids.length} día${run.ids.length > 1 ? "s" : ""} de atención</span></div><button type="button" class="btn btn-ghost btn-sm" data-act="dbDel" data-ids="${run.ids.join(",")}">Desbloquear</button></li>`).join("")}</ul>` : ""}
+   ${runs.length ? `<p class="lbl" style="margin-top:14px">Próximos días bloqueados</p><ul class="ag">${runs.map((run) => `<li><span class="ag-t">${ic("descanso")}</span><div><b>${esc(dayLabel(run.from))}${run.to !== run.from ? ` al ${esc(dayLabel(run.to))}` : ""}</b><span>${esc(run.why.replace(/^🏖️\s*/, ""))}${hasTeam(pid) || run.staff != null ? ` · ${run.staff == null ? "Todo el negocio" : esc(staffName(pid, run.staff))}` : ""} · ${run.days} día${run.days > 1 ? "s" : ""} de atención</span></div><button type="button" class="btn btn-ghost btn-sm" data-act="dbDel" data-ids="${run.ids.join(",")}">Desbloquear</button></li>`).join("")}</ul>` : ""}
   </form>`;
 }
 // bloquea los días con horario entre from y to. En vivo lo hace la base (block_days); en la demo se cancelan
@@ -188,21 +191,34 @@ export function blockDays(from, to, reason, staff) {
       }
       store.BOOK = store.BOOK.filter((item) => item !== blockItem);
     });
-    const start = rngs[0][0];
+    // H39: lo ya atendido ese día queda; el bloqueo del local cubre el resto, en partes (como block_days en la base)
+    const done = dayBookings
+      .filter((item) => item.type !== "walk" && item.status === "done")
+      .map((item) => [toMin(item.time), toMin(item.time) + (item.dur || 0)])
+      .sort((one, other) => one[0] - other[0]);
+    let start = rngs[0][0];
     const end = rngs[rngs.length - 1][1];
-    store.BOOK.push({
-      id: store.BID++,
-      pid: pid,
-      date: date,
-      time: fromMin(start),
-      dur: end - start,
-      svc: "🏖️ " + reason,
-      cliente: "Día bloqueado",
-      type: "block",
-      status: "confirmed",
-      paid: 0,
-      price: 0,
+    const pieces = [];
+    done.forEach(([from, until]) => {
+      if (from > start) pieces.push([start, Math.min(from, end)]);
+      start = Math.max(start, until);
     });
+    if (end > start) pieces.push([start, end]);
+    pieces.forEach(([from, until]) =>
+      store.BOOK.push({
+        id: store.BID++,
+        pid: pid,
+        date: date,
+        time: fromMin(from),
+        dur: until - from,
+        svc: "🏖️ " + reason,
+        cliente: "Día bloqueado",
+        type: "block",
+        status: "confirmed",
+        paid: 0,
+        price: 0,
+      }),
+    );
     blockedCount++;
   }
   S.dbStaff = null;

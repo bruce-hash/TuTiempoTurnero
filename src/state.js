@@ -120,6 +120,8 @@ export const fresh = () => ({
   staffPick: null,
   // D65 (S11): cambios de nombre de profesionales aprobados (admin, en vivo)
   admNames: null,
+  // D62 (S04): tope de reservas sin pagar de cuentas nuevas por negocio (lo cambia el admin; en vivo, de app_settings)
+  newHolds: { max: 3, days: 7 },
   newT: 0,
   hErr: null,
   walk: [],

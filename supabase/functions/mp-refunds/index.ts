@@ -6,6 +6,9 @@
 // llamada se rechaza (ni la service_role sirve: la clave del cron solo dispara esto).
 import { accountById, accountToken, admin, cronOnly, json, MP_API, must, type MpAccount } from "../_shared/util.ts";
 
+// R-T3: llaves por vencer que se renuevan por corrida (antes 20 sin orden)
+const RENEW_MAX = 60;
+
 Deno.serve(async (req) => {
   const denied = cronOnly(req);
   if (denied) return denied;
@@ -41,10 +44,15 @@ Deno.serve(async (req) => {
   // llaves que ya no hacen falta para devoluciones ni consultas: se borran (purge_mp_accounts)
   const pg = await db.rpc("purge_mp_accounts");
   if (pg.error) console.error("db: falló purge_mp_accounts", JSON.stringify({ code: pg.error.code, message: pg.error.message }));
-  // llaves que vencen en menos de 15 días (activas y de solo devoluciones): se renuevan ahora
-  const soon = new Date(Date.now() + 15 * 864e5).toISOString();
+  // llaves que vencen en menos de 15 días (activas y de solo devoluciones): se renuevan ahora. R-T3: primero las que cobran
+  // y las que vencen antes; afuera las de solo devoluciones que ya vencieron con un error (su refresh_token ya no sirve y
+  // ocupaban el lugar de las vivas); hasta RENEW_MAX por corrida (una sola lectura: las renovadas salen de la lista).
+  const now = new Date(), soon = new Date(now.getTime() + 15 * 864e5).toISOString();
   const exp = must("leer las llaves por vencer", await db.from("mp_accounts").select("id, provider_id, mp_user_id, status, access_token, refresh_token, expires_at")
-    .neq("status", "purged").lt("expires_at", soon).not("refresh_token", "is", null).limit(20));
+    .neq("status", "purged").lt("expires_at", soon).not("refresh_token", "is", null)
+    .or(`status.eq.active,last_error.is.null,expires_at.gt.${now.toISOString()}`)
+    .order("status", { ascending: true }).order("expires_at", { ascending: true }).order("id", { ascending: true })
+    .limit(RENEW_MAX));
   for (const acc of (exp as MpAccount[]) ?? []) await accountToken(db, acc);
   return json({ done, failed });
 });

@@ -14977,6 +14977,288 @@ $$;
 -- ---------- Ocupación: de todo el negocio o de un integrante (D68 (13)) ----------
 drop function if exists public.provider_occupancy(date, date);
 
+-- ===================== 20261207230000_mp_purga_cobros_abiertos.sql =====================
+-- =====================================================================
+-- TuTiempo · R-D1 (D69): la limpieza de llaves de cuentas viejas no borra una llave con cobros todavía abiertos.
+-- La purga ya respetaba los holds en estado 'hold', pero tt-expire-holds los vence cada minuto, y mp-reconcile sigue
+-- preguntando por un cobro (mp_checkouts sin cerrar) hasta 3 días: sin la llave, un pago aprobado de ese cobro no se
+-- podría consultar ni registrar. Ahora tampoco se purga una cuenta con un cobro abierto hecho con ella, ni, si el cobro
+-- no dice la cuenta (cobros viejos), una cuenta del mismo negocio con un cobro abierto.
+-- Mismo cuerpo que 20261023215124_cobros.sql más esa condición. Idempotente; no borra datos.
+-- =====================================================================
+create or replace function public.purge_mp_accounts() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  update public.mp_accounts a set status = 'refunds_only', disconnected_at = now()
+    from public.providers p where p.id = a.provider_id and p.status = 'deleted' and a.status = 'active';
+  with gone as (
+    update public.mp_accounts a set status = 'purged', access_token = null, refresh_token = null, purged_at = now()
+    where a.status = 'refunds_only'
+      and not exists (select 1 from public.bookings b where b.provider_id = a.provider_id and b.status = 'hold'
+                      and b.mp_preference_id is not null and b.hold_expires_at > now() - interval '1 hour')
+      -- R-D1: un cobro que mp-reconcile todavía consulta (hasta 3 días) necesita la llave que lo cobró
+      and not exists (select 1 from public.mp_checkouts c where c.closed_at is null
+                      and (c.mp_account_id = a.id or (c.mp_account_id is null and c.provider_id = a.provider_id)))
+      and not exists (select 1 from public.bookings b join public.payments p on p.id = b.payment_id
+                      where p.mp_account_id = a.id and b.status = 'confirmed' and b.starts_at > now() and b.paid_mp > 0)
+      and not exists (select 1 from public.refunds r where r.mp_account_id = a.id and r.status in ('pending','failed'))
+      and not exists (select 1 from public.payments p where p.mp_account_id = a.id and p.created_at > now() - interval '180 days')
+      -- turnos de antes del Bloque 1 (sin payments): los cobró la llave copiada de provider_secrets
+      and not (a.legacy and exists (select 1 from public.bookings b where b.provider_id = a.provider_id and b.payment_id is null
+                      and b.mp_payment_id is not null and (b.created_at > now() - interval '180 days' or b.refund_pending > 0
+                           or (b.status = 'confirmed' and b.starts_at > now()))))
+    returning 1)
+  select count(*)::int into n from gone;
+  return n;
+end $$;
+revoke execute on function public.purge_mp_accounts() from public, anon, authenticated;
+grant execute on function public.purge_mp_accounts() to service_role;
+
+-- ===================== 20261207233000_cerrar_con_atendidos.sql =====================
+-- =====================================================================
+-- TuTiempo · H39: cerrar todo el local un día con turnos ya atendidos (por ejemplo, cerrar hoy a la tarde) fallaba: el 🏖️
+-- del local iba de la primera a la última hora y chocaba con los turnos 'done' en bookings_no_overlap_lane, y toda la
+-- llamada se cancelaba. Ahora el 🏖️ del local cubre el día menos lo que sigue ocupado (lo atendido), en partes, como ya
+-- hacía el de un integrante. bookings_block_reopen ya espera a que no quede ningún 🏖️ del local ese día.
+-- block_days como en 20261207210000_vacaciones_dormidas.sql salvo ese insert. Idempotente; no borra datos.
+-- =====================================================================
+create or replace function public.block_days(p_from date, p_to date, p_reason text default 'Vacaciones', p_staff bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); tz text; d date; o time; c time; r record; why text; lst jsonb := '[]'; nb int := 0; today date;
+        pieces tstzmultirange; piece tstzrange;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  tz := public.provider_tz(pid); today := (now() at time zone tz)::date;
+  if p_from is null or p_to is null or p_to < p_from then raise exception 'bad_range'; end if;
+  if p_from < today then raise exception 'past_days'; end if;
+  if p_to - p_from > 92 then raise exception 'range_too_long'; end if;
+  if p_staff is not null then
+    if not exists (select 1 from public.provider_staff where id = p_staff and provider_id = pid) then raise exception 'bad_staff'; end if;
+    perform 1 from public.provider_staff where id = p_staff for update;   -- nadie le reserva en el medio
+    -- D68 (4): con turnos confirmados en esos días, primero reasignarlos o cancelarlos
+    select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                                 'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+      into lst
+      from public.bookings b
+     where b.provider_id = pid and b.staff_id = p_staff and b.source in ('app','manual') and b.status = 'confirmed'
+       and b.starts_at >= p_from::timestamp at time zone tz and b.starts_at < (p_to + 1)::timestamp at time zone tz;
+    if jsonb_array_length(lst) > 0 then raise exception 'staff_has_bookings' using detail = lst::text; end if;
+  end if;
+  why := '🏖️ ' || left(coalesce(nullif(btrim(regexp_replace(coalesce(p_reason, ''), '[[:cntrl:]<>]', '', 'g')), ''), 'Día libre'), 40);
+  for d in select g::date from generate_series(p_from, p_to, interval '1 day') g loop
+    if p_staff is null then
+      select min(x.opens), max(x.closes) into o, c from (
+        select opens, closes from public.provider_hours where provider_id = pid and dow = extract(dow from d)::int
+        union all
+        select h.opens, h.closes from public.provider_staff s cross join lateral public.staff_hours_of(s.id, extract(dow from d)::int) h
+         where s.provider_id = pid and s.active and s.own_hours) x;
+    else
+      select min(opens), max(closes) into o, c from public.staff_hours_of(p_staff, extract(dow from d)::int);
+    end if;
+    if o is null then continue; end if;                                   -- ese día no atiende
+    -- ya cerrado ese día: por el local, o (las del integrante) por él
+    if exists (select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+               and staff_id is not distinct from p_staff
+               and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then continue; end if;
+    if p_staff is not null and exists (
+         select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+            and staff_id is null and status = 'confirmed' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then
+      -- el local ya está cerrado ese día: sus vacaciones quedan guardadas (dormidas, 'expired') y valen si el local reabre
+      insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+      values (pid, 'Día bloqueado', why, 'block', 'expired', (d + o) at time zone tz, (d + c) at time zone tz, 0, p_staff);
+      nb := nb + 1;
+      continue;
+    end if;
+    if p_staff is not null then
+      -- F1 (D68 (4)): las de un integrante no cancelan nada (ya se verificó que no tiene confirmados); sus reservas en
+      -- pago vencen y el bloqueo cubre su horario sin pisar los bloqueos del local ni lo que ya atendió hoy
+      update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+       where provider_id = pid and staff_id = p_staff and status = 'hold'
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      delete from public.bookings where provider_id = pid and source = 'block' and staff_id = p_staff
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+             - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+        into pieces
+        from public.bookings b
+       where b.provider_id = pid and (b.staff_id is null or b.staff_id = p_staff) and b.status in ('hold','confirmed','done')
+         and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+      for piece in select unnest(pieces) loop
+        insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+        values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0, p_staff);
+      end loop;
+      nb := nb + 1;
+      continue;
+    end if;
+    for r in select b.id, b.client_id, b.client_name, b.service_name, b.starts_at, b.source, b.status, b.paid_mp + b.paid_wallet as paid,
+                    coalesce(nullif(b.client_phone, ''), (select nullif(pc.phone, '') from public.provider_clients pc where pc.provider_id = pid and pc.user_id = b.client_id limit 1),
+                             (select nullif(pf.phone, '') from public.profiles pf where pf.id = b.client_id)) as tel
+             from public.bookings b
+             where b.provider_id = pid and b.source in ('app','manual') and b.status in ('confirmed','hold')
+               and b.starts_at >= d::timestamp at time zone tz and b.starts_at < (d + 1)::timestamp at time zone tz
+             order by b.starts_at loop
+      if r.status = 'hold' then
+        update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second' where id = r.id;   -- no estaba pagado
+        continue;
+      end if;
+      -- sin devolución automática: el prestador se encarga (devuelve la seña o reprograma)
+      update public.bookings set status = 'cancelled_provider', refund_pending = 0, hold_expires_at = null,
+             settle_by_provider = (r.source = 'app' and r.paid > 0) where id = r.id;
+      perform public.stamp_refund(r.id);
+      if r.source = 'app' then perform public.notify_booking(r.id, 'cancel'); end if;
+      lst := lst || jsonb_build_object('id', r.id, 'name', r.client_name, 'service', r.service_name, 'day', to_char(d, 'YYYY-MM-DD'),
+                                       'time', to_char(r.starts_at at time zone tz, 'HH24:MI'), 'app', r.client_id is not null, 'tel', r.tel, 'paid', r.paid);
+    end loop;
+    -- las vacaciones de un integrante no se borran: quedan dormidas ('expired', fuera de la no superposición) mientras el
+    -- local esté cerrado, y bookings_block_reopen las vuelve a activar si el local reabre ese día
+    update public.bookings set status = 'expired'
+     where provider_id = pid and source = 'block' and staff_id is not null and status = 'confirmed'
+       and coalesce(service_name, '') like '🏖️%' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    delete from public.bookings where provider_id = pid and source = 'block'
+       and not (staff_id is not null and coalesce(service_name, '') like '🏖️%')
+       and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    -- H39: lo que ya se atendió ese día (o lo que siga ocupando un carril) queda; el 🏖️ del local cubre el resto, en partes
+    select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+           - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+      into pieces
+      from public.bookings b
+     where b.provider_id = pid and b.status in ('hold','confirmed','done')
+       and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+    for piece in select unnest(pieces) loop
+      insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price)
+      values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0);
+    end loop;
+    nb := nb + 1;
+  end loop;
+  return jsonb_build_object('blocked', nb, 'cancelled', lst);
+end $$;
+revoke all on function public.block_days(date, date, text, bigint) from public, anon;
+grant execute on function public.block_days(date, date, text, bigint) to authenticated;
+
+-- ===================== 20261207234000_cuentas_nuevas_tope.sql =====================
+-- =====================================================================
+-- TuTiempo · D62 (S04): acaparar horarios con cuentas nuevas.
+-- Un negocio no puede tener más de N reservas sin pagar abiertas a la vez (holds de la app que todavía no vencieron) hechas
+-- por cuentas nuevas (creadas hace menos de M días). Con el tope lleno, la reserva de una cuenta nueva choca como un horario
+-- ocupado (exclusion_violation): el núcleo de la reserva ya lo convierte en slot_taken («Ese horario se acaba de ocupar») o,
+-- en una serie, saltea ese turno. Una serie cuenta como una sola reserva. N (3) y M (7 días) se cambian desde el admin
+-- (app_settings; M = 0 apaga el tope). La retención sigue en 10 minutos. Las cuentas con más antigüedad no cambian.
+-- Idempotente; no borra datos.
+-- =====================================================================
+alter table public.app_settings add column if not exists new_holds_max smallint not null default 3 check (new_holds_max between 1 and 50);
+alter table public.app_settings add column if not exists new_account_days smallint not null default 7 check (new_account_days between 0 and 90);
+
+create or replace function public.bookings_new_account_holds() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare cfg record; n int;
+begin
+  if new.source <> 'app' or new.status <> 'hold' or new.client_id is null then return new; end if;
+  select new_holds_max, new_account_days into cfg from public.app_settings where id;
+  if cfg is null or cfg.new_account_days = 0 then return new; end if;
+  -- solo las cuentas nuevas
+  if not exists (select 1 from auth.users u where u.id = new.client_id
+                  and u.created_at > now() - make_interval(days => cfg.new_account_days)) then
+    return new;
+  end if;
+  -- de a una por negocio: dos cuentas nuevas reservando a la vez no pasan las dos el tope
+  perform pg_advisory_xact_lock(hashtextextended('tt-new-holds-' || new.provider_id, 0));
+  select count(distinct coalesce(b.series_id::text, b.id::text)) into n
+    from public.bookings b join auth.users u on u.id = b.client_id
+   where b.provider_id = new.provider_id and b.source = 'app' and b.status = 'hold' and b.hold_expires_at > now()
+     and u.created_at > now() - make_interval(days => cfg.new_account_days)
+     and (new.series_id is null or b.series_id is distinct from new.series_id);   -- la serie que se está armando, una vez
+  if n >= cfg.new_holds_max then
+    raise exception 'new_account_holds' using errcode = 'exclusion_violation';
+  end if;
+  return new;
+end $$;
+revoke all on function public.bookings_new_account_holds() from public, anon, authenticated;
+drop trigger if exists bookings_new_account_holds on public.bookings;
+create trigger bookings_new_account_holds before insert on public.bookings
+  for each row execute function public.bookings_new_account_holds();
+
+-- el admin cambia el tope y la antigüedad
+create or replace function public.admin_set_new_holds(p_max int, p_days int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  if p_max is null or p_max not between 1 and 50 or p_days is null or p_days not between 0 and 90 then raise exception 'bad_value'; end if;
+  update public.app_settings set new_holds_max = p_max, new_account_days = p_days, updated_at = now() where id;
+  return jsonb_build_object('max', p_max, 'days', p_days);
+end $$;
+revoke execute on function public.admin_set_new_holds(int, int) from public, anon, authenticated;
+grant execute on function public.admin_set_new_holds(int, int) to authenticated;
+
+-- ===================== 20261207235000_registro_avisos_mp.sql =====================
+-- =====================================================================
+-- TuTiempo · D67 (S18): el tope del registro de avisos de Mercado Pago no lo llenan los avisos falsos.
+-- - El tope de 500 registros por hora de mp_webhook_events cuenta solo los rechazos de antes de procesar
+--   (bad_signature, stale_signature, no_signature, bad_request): cualquiera puede mandarlos.
+-- - Esos rechazos se guardan sin número de pago (el número viene de un pedido sin firma válida, no prueba nada), así la
+--   deduplicación de 24 h los junta en una fila por motivo y prestador, con hits.
+-- - Los registros de pagos reales (recovered, unknown_provider, wrong_collector y los demás) nunca quedan afuera.
+-- mp_webhook_event como en 20261111000000_mp_firma.sql más eso. Idempotente; no borra datos.
+-- =====================================================================
+create or replace function public.mp_webhook_event(p_payment_id text, p_provider bigint, p_account bigint, p_reason text,
+                                                   p_detail text default null, p_diag jsonb default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare early boolean := p_reason in ('bad_signature','stale_signature','no_signature','bad_request');
+        pay text := case when p_reason in ('bad_signature','stale_signature','no_signature','bad_request') then null
+                         else nullif(left(regexp_replace(coalesce(p_payment_id, ''), '[^A-Za-z0-9_-]', '', 'g'), 40), '') end;
+        prov bigint := (select id from public.providers where id = p_provider);
+        acc bigint := (select id from public.mp_accounts where id = p_account);
+        det text := nullif(left(btrim(regexp_replace(coalesce(p_detail, ''), '[[:cntrl:]<>]', ' ', 'g')), 160), '');
+        dg jsonb := case when jsonb_typeof(p_diag) = 'object' then p_diag end;
+        hit bigint;
+begin
+  -- un diagnóstico demasiado largo no se guarda entero: queda la marca
+  if dg is not null and octet_length(dg::text) > 2000 then dg := jsonb_build_object('truncated', true); end if;
+  -- D67: el tope cuenta solo los rechazos de antes de procesar
+  if early and (select count(*) from public.mp_webhook_events
+                 where last_at > now() - interval '1 hour'
+                   and reason in ('bad_signature','stale_signature','no_signature','bad_request')) >= 500 then
+    return;
+  end if;
+  update public.mp_webhook_events set hits = hits + 1, last_at = now(), detail = coalesce(det, detail), diag = coalesce(dg, diag)
+   where id = (select id from public.mp_webhook_events
+                where reason = p_reason and mp_payment_id is not distinct from pay and provider_id is not distinct from prov
+                  and last_at > now() - interval '24 hours'
+                order by last_at desc limit 1)
+  returning id into hit;
+  if hit is null then
+    insert into public.mp_webhook_events (mp_payment_id, provider_id, mp_account_id, reason, detail, diag)
+    values (pay, prov, acc, p_reason, det, dg);
+  end if;
+end $$;
+revoke execute on function public.mp_webhook_event(text, bigint, bigint, text, text, jsonb) from public, anon, authenticated;
+grant execute on function public.mp_webhook_event(text, bigint, bigint, text, text, jsonb) to service_role;
+
+-- ===================== 20261207235500_resenas_al_borrar.sql =====================
+-- =====================================================================
+-- TuTiempo · D66 (S15): al eliminar la cuenta, sus reseñas quedan firmadas como «Cliente» (sin su nombre).
+-- delete_my_account como en 20261001000004_functions.sql más el cambio de author. Idempotente; no borra datos (la reseña
+-- queda: estrellas, texto y respuesta del profesional).
+-- =====================================================================
+create or replace function public.delete_my_account() returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid := auth.uid(); n int;
+begin
+  if uid is null then raise exception 'login_required'; end if;
+  if public.my_provider() is not null then raise exception 'delete_provider_first'; end if;
+  update public.bookings set status = case when status = 'hold' then 'expired' else 'cancelled_client' end, client_name = 'Cliente eliminado', client_phone = null
+   where client_id = uid and status in ('confirmed','hold') and starts_at > now();
+  get diagnostics n = row_count;
+  update public.bookings set client_name = 'Cliente eliminado', client_phone = null where client_id = uid;
+  update public.provider_clients set user_id = null, phone = null where user_id = uid;
+  -- D66: la reseña queda, sin el nombre de quien la escribió
+  update public.reviews set author = 'Cliente' where client_id = uid;
+  delete from auth.users where id = uid;   -- en cascada: perfil, billetera, seguidos, lista de espera
+  return jsonb_build_object('status','deleted','cancelled', n);
+end $$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
+
 -- ===================== 20261207235800_nombres_prohibidos.sql =====================
 -- =====================================================================
 -- TuTiempo · D65 (S11): nombre de un profesional aprobado.

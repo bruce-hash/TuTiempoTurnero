@@ -54,7 +54,7 @@ export const liveAdmin = {
           p_status: null,
         }),
       ),
-      call(sb.from("app_settings").select("site_url,require_dni,deposit_commission_pct,mp_pct_instant,mp_pct_d10,mp_pct_d18,mp_pct_d35").maybeSingle()).catch(() => null),
+      call(sb.from("app_settings").select("site_url,require_dni,new_holds_max,new_account_days,deposit_commission_pct,mp_pct_instant,mp_pct_d10,mp_pct_d18,mp_pct_d35").maybeSingle()).catch(() => null),
       // C44: "Clientes" cuenta solo las cuentas de cliente (admin_stats cuenta todas, también las de negocio)
       call(sb.rpc("admin_client_counts")).catch(() => null),
       // v2 (3/11): los avisos que este admin ya vio o borró
@@ -70,6 +70,8 @@ export const liveAdmin = {
     }
     // Bloque D (D26): "Exigir DNI para aprobar prestadores" (si no se puede leer, se exige, como hasta ahora)
     S.requireDni = !settings || settings.require_dni !== false;
+    // D62 (S04): tope de reservas sin pagar de cuentas nuevas
+    if (settings && settings.new_holds_max != null) S.newHolds = { max: +settings.new_holds_max, days: +settings.new_account_days };
     S.adm = {
       stats: stats,
       // H24: la dirección del sitio con la que la base arma los links de los avisos
