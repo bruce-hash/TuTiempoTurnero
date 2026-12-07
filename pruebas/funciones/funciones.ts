@@ -660,6 +660,13 @@ const Av = await acc("1001");
 ok("llave vencida que no se puede renovar: deja de cobrar y queda el error", Av.status === "refunds_only" && /renovar/.test(Av.last_error)
    && (await one("select mp_connected from provider_private where provider_id = $1", [pid])) === false);
 mp.romperRefresco(false);
+// R-T3: una llave de solo devoluciones que ya venció con un error no se vuelve a intentar (su refresh_token no sirve y
+// ocupaba el lugar de las vivas); las que cobran, primero
+{
+  const p0 = mp.refrescos_pedidos.length;
+  await refundsRun();
+  ok("R-T3) la llave de solo devoluciones vencida y con error no se vuelve a renovar", mp.refrescos_pedidos.length === p0, `${mp.refrescos_pedidos.length - p0}`);
+}
 
 // ---------- 14. Seguridad y configuración ----------
 r = await refundsRun(await jwt({ sub: owner, role: "authenticated" }));
@@ -1272,6 +1279,20 @@ ok("D43: al reactivarlo, «Tu cuenta de TuTiempo está activa de nuevo»", ej.se
   ok("Paso 1: sin pago en Mercado Pago, el cobro sigue esperando (no se cierra solo antes de los 3 días)",
      (await one("select closed_at is null from mp_checkouts where token_hash = checkout_hash($1)", [t2])) === false   // el 2 sí se pagó
      && (await status(t4))?.state === "waiting");
+
+  // 5b) R-Q1: un cobro sin cuenta (viejo) lo cobró una cuenta que ya no es la activa: la activa responde sin el pago y
+  // se sigue preguntando con las otras del negocio
+  const k7 = await book2();
+  const t7 = await open(k7);
+  mp.pago({ id: "9307", collector: "1201", status: "approved", amount: 6000, fee: 1000, ref: k7.join(",") });
+  mp.codigo("c-P2b", "1202");
+  await oauth(owner2, "c-P2b");   // otra cuenta pasa a cobrar; la 1201 queda de solo devoluciones
+  await q("update mp_checkouts set mp_account_id = null, next_check_at = now() where token_hash = checkout_hash($1)", [t7]);
+  const nb7 = mp.busquedas.length;
+  await cron();
+  ok("R-Q1) la cuenta activa respondió sin el pago: se pregunta también a la vieja y el pago se registra",
+     (await st(k7[0])) === "confirmed" && mp.busquedas.length - nb7 === 2
+     && (await one("select a.mp_user_id from payments p join mp_accounts a on a.id = p.mp_account_id where p.mp_payment_id = '9307'")) === "1201");
 
   // 6) Para revisar: el resumen de avisos rechazados y recuperados
   const admin = crypto.randomUUID();
