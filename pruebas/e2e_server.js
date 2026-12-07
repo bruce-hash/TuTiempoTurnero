@@ -155,6 +155,14 @@ async function functions(req, res, url) {
     // la versión de referencia de test:comparar no conoce la vuelta del Paso 1: a ella, la de antes
     return send(res, 200, { init_point: MODO === "vuelta-vieja" ? `${site}/?mp=success&b=${j.booking_ids[0]}` : `${site}/turno/${j.booking_ids[0]}?pago=${tok}&mp=success${j.app ? "&app=1" : ""}`, token: tok, booking: j.booking_ids[0] });
   }
+  // 3d: el link para la cuenta de un integrante; acá «el integrante lo abre y autoriza» en el acto (queda sin confirmar)
+  if (name === "mp-oauth" && j.staff) {
+    const pid = (await db.query("select id from public.providers where owner_id=$1 and status<>'deleted'", [claims.sub])).rows[0]?.id;
+    const why = (await db.query("select public.mp_staff_link_check($1, $2) as why", [pid, j.staff])).rows[0].why;
+    if (why) return send(res, 409, { error: why });
+    await db.query("select public.mp_connect_staff($1, $2, 'mp-staff-' || $2, 'v1:aXY=:VEVTVC10b2tlbg==', null, 15552000)", [pid, j.staff]);
+    return send(res, 200, { url: `/?mp_connected=1&mp_staff=1` });
+  }
   if (name === "mp-oauth") { await db.query("select public.mp_connect(id, 'mp-test-' || id, 'v1:aXY=:VEVTVC10b2tlbg==', null, 15552000) from public.providers where owner_id=$1 and status<>'deleted'", [claims.sub]); return send(res, 200, { url: `/?mp_connected=1` }) }
   send(res, 404, {});
 }

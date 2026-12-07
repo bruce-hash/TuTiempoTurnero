@@ -703,6 +703,28 @@ async function turnoConMargen(p) {
       await pg.click(".agstaff button:has-text('Todos')"); await wait(200);
       await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
     }
+    // 3d (D49, D58): apagadas, nada de Mercado Pago por integrante; prendidas, el link, confirmar y desconectar
+    ok("3d: con las cuentas de los integrantes apagadas, Equipo no muestra Mercado Pago", (await pg.locator("[data-act=eqMp]").count()) === 0);
+    await q("update app_settings set secondary_accounts_on = true");
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
+    ok("3d: prendidas, Lucía tiene «Mercado Pago» y cobra en la cuenta de la dueña (la titular no)",
+       (await pg.locator(".eqrow:has-text('Lucía') [data-act=eqMp]").count()) === 1 && (await pg.locator(".eqrow:has(.eqyou) [data-act=eqMp]").count()) === 0
+       && (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Cobra en tu Mercado Pago"));
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqMp]"); await pg.click("[data-act=eqMpLink]");
+    await pg.waitForSelector("#eqMpUrl");
+    ok("3d: el link para Lucía (lo abre ella en su celular)", (await pg.inputValue("#eqMpUrl")).includes("mp_staff=1"));
+    ok("3d: Lucía conectó su cuenta: queda sin confirmar, a su nombre", await until(`select a.confirmed_at, a.is_primary from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].confirmed_at === null && r[0].is_primary === false));
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
+    ok("3d: la dueña ve que falta confirmarla", (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Falta que confirmes"));
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqMp]"); await pg.click("[data-act=eqMpOk]");
+    ok("3d: confirmar → en la base y en pantalla, Lucía cobra en su cuenta",
+       await until(`select a.confirmed_at from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].confirmed_at !== null)
+       && (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Cobra en su Mercado Pago"));
+    await pg.click("[data-act=eqMpOff]");
+    ok("3d: desconectarla (sin turnos pagados en su cuenta) → vuelve a cobrar en la cuenta de la dueña",
+       await until(`select a.status from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].status === "refunds_only"));
+    await q("update app_settings set secondary_accounts_on = false");
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
     // dar de baja a Lucía (no tiene turnos) y volver a dejar el nombre del negocio a la titular
     await pg.click(".eqrow:has-text('Lucía') [data-act=eqOff]"); await pg.click("[data-act=eqOffOk]");
     ok("F1: dar de baja a Lucía", await until(`select active from provider_staff where provider_id = $1 and name = 'Lucía'`, [pidS], (r) => r[0] && r[0].active === false));

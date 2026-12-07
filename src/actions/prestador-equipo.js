@@ -12,6 +12,7 @@ import { S } from "../state.js";
 import { store } from "../store.js";
 import { render } from "../ui/render.js";
 import { toast } from "../ui/toast.js";
+import { errMsg } from "../lib/errores.js";
 import { isFirst, newEdit, staffFuture } from "../views/prestador/equipo.js";
 
 const top = () => window.scrollTo({ top: 0 });
@@ -118,9 +119,72 @@ registerClick("eqBack", () => {
   S.eqEdit = null;
   S.eqAsk = null;
   S.eqNote = null;
+  S.eqMp = null;
+  S.eqMpLink = null;
   render();
   top();
 });
+// ---------- 3d (D49): la cuenta de Mercado Pago de un integrante ----------
+registerClick("eqMp", (ev, el) => {
+  S.eqMp = S.eqMp == el.dataset.id ? null : +el.dataset.id;
+  S.eqMpLink = null;
+  S.eqEdit = null;
+  S.eqAsk = null;
+  render();
+});
+registerClick("eqMpClose", () => {
+  S.eqMp = null;
+  S.eqMpLink = null;
+  render();
+});
+registerClick("eqMpLink", (ev, el) => {
+  const id = +el.dataset.id;
+  el.disabled = true;
+  api.m
+    .mpStaffLink(id)
+    .then((url) => {
+      S.eqMpLink = { id, url };
+      render();
+    })
+    .catch((err) => {
+      el.disabled = false;
+      toast(errMsg(err));
+    });
+});
+registerClick("eqMpCopy", () => {
+  const input = $("#eqMpUrl");
+  if (!input) {
+    return;
+  }
+  const done = () => toast("Link copiado. Pasáselo por WhatsApp o como prefieras.");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(input.value).then(done, () => {
+      input.select();
+      toast("Mantené apretado el link para copiarlo.");
+    });
+  } else {
+    input.select();
+    toast("Mantené apretado el link para copiarlo.");
+  }
+});
+// confirmar o desconectar: las dos devuelven el estado nuevo de las cuentas
+const mpStaffDo = (call, okMsg) => (ev, el) => {
+  el.disabled = true;
+  call(+el.dataset.acc)
+    .then((st) => {
+      if (st) {
+        S.mpSt = st;
+      }
+      S.eqMpLink = null;
+      toast(okMsg);
+      render();
+    })
+    .catch(() => {
+      el.disabled = false;
+    });
+};
+registerClick("eqMpOk", mpStaffDo((acc) => api.m.mpConfirm(acc), "Listo: desde ahora sus señas se cobran en su cuenta."));
+registerClick("eqMpOff", mpStaffDo((acc) => api.m.mpStaffDisconnect(acc), "Listo: sus señas vuelven a cobrarse en tu cuenta."));
 registerClick("eqAdd", () => {
   S.eqEdit = newEdit(ME());
   S.eqErr = null;

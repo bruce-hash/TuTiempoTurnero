@@ -116,6 +116,11 @@ const ERRS = {
   fixed_expense: "Ese gasto es fijo: cambialo desde «Gastos fijos».",
   // F1 · Empleados (D68)
   staff_has_bookings: "Tiene turnos por delante: primero pasalos a otra persona del equipo o cancelalos.",
+  // 3d (D49): cuentas de Mercado Pago de los integrantes
+  staff_has_paid_bookings: "Tiene turnos pagados por delante cobrados en su cuenta de Mercado Pago: primero cancelalos (se devuelven desde su cuenta).",
+  account_has_paid_bookings: "Hay turnos pagados por delante cobrados en esa cuenta: no se puede desconectar hasta que pasen o se cancelen.",
+  secondary_off: "Por ahora, todas las señas se cobran en tu cuenta de Mercado Pago.",
+  staff_is_owner: "Tus turnos se cobran en tu cuenta de Mercado Pago.",
   last_staff: "Tiene que quedar al menos una persona que atienda.",
   service_without_staff: "Cada servicio tiene que quedar con al menos una persona que lo haga.",
   name_taken: "Ya hay alguien del equipo con ese nombre. Agregale la inicial del apellido.",
