@@ -210,7 +210,10 @@ for (const [name, viewport] of WIDTHS) {
   // 3b-2: con una persona más, la Agenda por integrante (Todos y una), agendar con «Lo atiende», bloquear «Para» y pasar el turno
   await page.click("[data-act=eqAdd]");
   await page.fill("#eqn", "Lucía Fernández de la Torre");
-  await page.fill("#eqmy", "Mariana Gómez Etcheverry");
+  // (si el perfil del cliente ya le armó equipo a este negocio, no vuelve a preguntar «¿Vos también atendés?»)
+  if (await page.locator("#eqmy").count()) {
+    await page.fill("#eqmy", "Mariana Gómez Etcheverry");
+  }
   await page.click("#fEquipo [type=submit]");
   await wait(300);
   await page.click("[data-btab=agenda]");

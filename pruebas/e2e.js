@@ -686,8 +686,10 @@ async function turnoConMargen(p) {
       {
         const cctx = await b.newContext({ viewport: { width: 400, height: 900 } }); const pc3 = await cctx.newPage(); pc3.on("pageerror", (e) => errs.push(e.message));
         await pc3.goto(BASE + "/p/" + pidS); await pc3.waitForSelector(".svci"); await pc3.waitForTimeout(400);
-        await pc3.click(".svci >> nth=0"); await pc3.waitForTimeout(300);
-        ok("3b-3: el perfil dice quién hace cada servicio", (await pc3.locator(".svci >> nth=0").innerText()).includes("Lucía"), await pc3.locator(".svci >> nth=0").innerText());
+        // Lucía hace un solo servicio (el primero de su ficha): ese dice «Lo hacen Sofía y Lucía» y los otros «Lo hace Sofía»
+        const whos = await pc3.locator(".svci .svc-who").allTextContents();
+        ok("3b-3: el perfil dice quién hace cada servicio", whos.filter((t) => t === "Lo hacen Sofía y Lucía").length === 1 && whos.filter((t) => t === "Lo hace Sofía").length === whos.length - 1, JSON.stringify(whos));
+        await pc3.click(".svci:has-text('Lucía')"); await pc3.waitForTimeout(300);
         ok("3b-3: «¿Con quién?» con Cualquiera, Sofía y Lucía", (await pc3.locator(".conq button").allTextContents()).join("|") === "Cualquiera|Sofía|Lucía",
            (await pc3.locator(".conq button").allTextContents()).join("|"));
         await pc3.click(".conq button:has-text('Lucía')"); await pc3.waitForTimeout(300);
