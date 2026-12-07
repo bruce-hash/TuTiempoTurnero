@@ -12,6 +12,9 @@ Las dos páginas están en la app (`src/views/legal/privacidad.js` y `src/views/
 - **7/12 · F1 · Empleados (D68 (15)):** /privacidad suma la sección «Personas que atienden en cada negocio» (el nombre que
   carga el negocio, quién lo ve, el consentimiento a cargo del negocio y que se borra con la baja del negocio). Es la
   única parte de /privacidad que no viene del PDF del abogado: **revisarla con él**.
+- **7/12 · F3 · Reservas sin cuenta (D71):** /privacidad y /terminos suman «Reservas sin cuenta» (qué datos se piden, quién
+  los ve, para qué se usa el email, el borrado a los 180 días o a pedido, y que el enlace da acceso a la reserva). Solo se
+  ven con las reservas sin cuenta prendidas (admin → Comisión). **Revisarlas con el abogado antes de prenderlas.**
 - **/terminos** sigue con la marca **«Borrador pendiente de revisión legal»** hasta que el abogado entregue el texto. Se llega desde:
 
 - el pie de todas las páginas: «Términos y condiciones · Política de privacidad»;

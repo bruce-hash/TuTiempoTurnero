@@ -168,6 +168,13 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `guest_cancel` (con constancia), `guest_forget`. Avisos solo por email y de una reserva pagada (conf, r24, reassign, cancel;
     `client_messages`/`email_outbox` con `guest_id`). Se anonimiza a los 180 días (`guests_purge` en `daily_cleanup`). Si después
     crea una cuenta con el mismo email no adopta las fichas (`link_client`). Pruebas en `test_invitados.py` y `funciones.ts`.
+    Frontend (F3b): `src/lib/invitados.js` (`guestsOn`, `guestAllowed(prov, svc, conf)`, `guestError`, el enlace en
+    localStorage `tt_guest`), «Reservar sin cuenta» en la ventana de ingreso con un horario elegido (`guestStart`), la
+    confirmación con «Tus datos» (`S.guest`, `?sin-cuenta=1`; sin series ni sellos) y `src/actions/invitados.js`
+    (`guestBook`: en vivo `guest-booking`, en la demo `store.GUESTS`). `/turnos#<token>` (`src/views/cliente/invitado.js`;
+    el token se saca de la dirección): pagar la seña, cancelar, borrar los datos. «Ver mi reserva» en la vuelta de Mercado
+    Pago (`pago.js`). Interruptores: admin → Comisión → «Reservas sin cuenta» y Perfil del negocio (`conf.guests`); en la
+    Agenda, «Reservó por TuTiempo, sin cuenta». Los textos legales de invitados solo se ven con las reservas prendidas.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
