@@ -15511,10 +15511,12 @@ begin
      or (select count(distinct provider_id) from public.bookings where id = any(p_booking_ids)) <> 1 then
     raise exception 'bad_checkout';
   end if;
-  -- 3d: una sola cuenta por cobro, y la de los turnos (la principal si charge_account_id es null)
+  -- 3d: una sola cuenta por cobro, y la de los turnos (la principal si charge_account_id es null). Sin cuenta (p_account
+  -- null, como los cobros de antes del Paso 1), mp-reconcile pregunta a todas las del negocio
   if (select count(distinct coalesce(charge_account_id, 0)) from public.bookings where id = any(p_booking_ids)) <> 1
-     or coalesce((select min(charge_account_id) from public.bookings where id = any(p_booking_ids)),
-                 (select id from public.mp_accounts where provider_id = pid and status = 'active' and is_primary)) is distinct from p_account then
+     or (p_account is not null
+         and coalesce((select min(charge_account_id) from public.bookings where id = any(p_booking_ids)),
+                      (select id from public.mp_accounts where provider_id = pid and status = 'active' and is_primary)) is distinct from p_account) then
     raise exception 'bad_checkout';
   end if;
   insert into public.mp_checkouts (token_hash, booking_ids, provider_id, mp_account_id)
