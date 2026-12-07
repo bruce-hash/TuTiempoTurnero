@@ -114,6 +114,21 @@ const ERRS = {
   // gastos fijos (C31, D44): se cambian solo desde el mes actual y desde «Gastos fijos»
   bad_month: "Los gastos fijos se cambian desde el mes actual en adelante.",
   fixed_expense: "Ese gasto es fijo: cambialo desde «Gastos fijos».",
+  // F1 · Empleados (D68)
+  staff_has_bookings: "Tiene turnos por delante: primero pasalos a otra persona del equipo o cancelalos.",
+  last_staff: "Tiene que quedar al menos una persona que atienda.",
+  service_without_staff: "Cada servicio tiene que quedar con al menos una persona que lo haga.",
+  name_taken: "Ya hay alguien del equipo con ese nombre. Agregale la inicial del apellido.",
+  too_many_staff: "El equipo puede tener hasta 20 personas que atienden.",
+  bad_name: "Escribí el nombre.",
+  bad_hours: "Revisá los horarios: cada franja tiene que terminar después de empezar y no pisarse con la otra.",
+  staff_required: "Elegí quién atiende.",
+  staff_unavailable: "Esa persona ya no atiende en este negocio. Elegí otra.",
+  staff_no_service: "Esa persona no hace ese servicio.",
+  same_staff: "Ese turno ya es con esa persona.",
+  outside_hours: "Ese horario queda fuera del horario de esa persona.",
+  not_reassignable: "Ese turno ya no se puede pasar a otra persona.",
+  bad_staff: "Esa persona no es de tu equipo.",
 };
 export function errMsg(err) {
   const text = (err && (err.message || err.error_description || err.msg)) || String(err || "");

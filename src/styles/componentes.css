@@ -434,3 +434,17 @@ body.am-open{overflow:hidden}
 .kindsel span{display:flex;align-items:center;gap:6px;min-width:0}
 .kindsel svg{width:18px;height:18px;flex:none}
 @media (min-width:1024px){.kindpick{grid-template-columns:1fr 1fr}.kindopt{grid-template-columns:1fr;align-content:start;padding:18px}.kind-go{display:none}}
+/* F1 · Empleados (D68): Perfil → Equipo */
+.eqback{align-self:flex-start;font-weight:600}
+.eqrows{display:flex;flex-direction:column;gap:8px}
+.eqrow{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:left}
+.eqrow.off{opacity:.75}
+.eqinfo{display:flex;flex-direction:column;gap:2px;min-width:0}
+.eqinfo b,.eqinfo .hint{overflow-wrap:anywhere}
+.eqyou{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:1px 7px;margin-left:4px;background:var(--brand);color:var(--on-brand);vertical-align:middle}
+.eqbtns{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.eq2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.eqseg{display:grid;grid-template-columns:1fr 1fr}
+.eqlist{margin:8px 0 10px;padding-left:18px;text-align:left;font-size:14px}
+.eqme label{display:block;font-weight:600}
+@media (max-width:420px){.eqrow{flex-direction:column;align-items:stretch}.eqbtns{justify-content:flex-start}}

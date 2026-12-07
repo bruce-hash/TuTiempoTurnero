@@ -11,6 +11,7 @@ import { MSG_DEF } from "../../lib/mensajes-def.js";
 import { medioFromDb } from "../../lib/medios.js";
 import { avatarUrl } from "../../ui/fotos.js";
 import { restMissing } from "../../lib/resto.js";
+import { staffFromTables } from "../../lib/equipo.js";
 
 // lo cargado sin turno o una venta, como lo usa la Caja del día (4/11: con la cantidad de unidades)
 export const walkFromDb = (row) => ({
@@ -32,7 +33,7 @@ const bookingsQuery = (pid, from, to) =>
   sb
     .from("bookings")
     .select(
-      "id,service_id,client_id,client_name,client_phone,service_name,source,status,starts_at,ends_at,price,discount_pct,paid_mp,paid_wallet,app_fee,client_fee,paid_mp_fee,series_id,addons,intake,buffer_min,pay_method,rest_method,rest_parts",
+      "id,service_id,client_id,client_name,client_phone,service_name,source,status,starts_at,ends_at,price,discount_pct,paid_mp,paid_wallet,app_fee,client_fee,paid_mp_fee,series_id,addons,intake,buffer_min,pay_method,rest_method,rest_parts,staff_id",
     )
     .eq("provider_id", pid)
     .gte("starts_at", localToIso(from, "00:00"))
@@ -78,6 +79,8 @@ const bookingFromDb = (pid) => (row) =>
       buf: row.buffer_min || 0,
       addons: (row.addons || []).map((addon) => [addon.name, addon.price, addon.min]),
       intake: row.intake || {},
+      // F1 · Empleados: el integrante que atiende (null: un bloqueo de todo el local)
+      staff: row.staff_id == null ? null : row.staff_id,
       cat: ((pr(pid).svcs || []).find((svc) => svc[4] === row.service_id) || [])[3],
     },
     isoToLocal(row.starts_at),
@@ -129,6 +132,14 @@ export const livePanel = {
   },
   // Todo el panel del prestador logueado en una tanda: turnos de 60 días atrás a 120 adelante, clientes, productos,
   // gastos, ventas sin turno de hoy, plantillas de avisos, finanzas de 30 días, ocupación, sellos y cierres de caja.
+  async loadStaff(pid) {
+    const [staff, links, hours] = await Promise.all([
+      call(sb.from("provider_staff").select("id,name,is_default,active,own_hours,sort").eq("provider_id", pid).order("sort").order("id")),
+      call(sb.from("service_staff").select("service_id,staff_id").eq("provider_id", pid)),
+      call(sb.from("staff_hours").select("staff_id,dow,shift,opens,closes")),
+    ]);
+    staffFromTables(pid, staff, links, hours);
+  },
   async loadMine() {
     const pid = S.me;
     await liveApi.loadProvider(pid, true);
@@ -189,6 +200,8 @@ export const livePanel = {
       // D45: Clientes → Bloqueados
       call(sb.rpc("my_blocked")).catch(() => []),
     ]);
+    // F1 · Empleados: el equipo completo (también los que no atienden), sus servicios y sus horarios propios
+    await livePanel.loadStaff(pid);
     // H10: mientras no está verificado, qué le falta cargar (número, frente, dorso); el número no viaja al navegador
     S.dniSt = pr(pid).verified === false ? await call(sb.rpc("my_dni_status")).catch(() => null) : null;
     // Bloque D (D26): si TuTiempo exige el DNI para aprobar y, si no lo exige, si el perfil ya está aprobado (los pasos)

@@ -43,6 +43,8 @@ export const demoApi = {
     };
   },
   async loadProvider() {},
+  // F1: en la demo el equipo está en memoria (src/lib/equipo.js)
+  async loadStaff() {},
   // D33: en la demo, el historial de cliente sale de sus turnos y de a quién sigue
   async clientHistory() {
     const bookings = store.BOOK.filter((booking) => booking.mine).length;
