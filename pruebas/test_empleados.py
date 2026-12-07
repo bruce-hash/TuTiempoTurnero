@@ -310,6 +310,55 @@ ok("las funciones del panel no las llama el público",
 ok("las auxiliares internas no las llama nadie de la app",
    err(q("select staff_future_bookings(%s)", (juli,), uid=own4)) and err(q("select staff_service_orphan(%s)", (pid4,), uid=own4)))
 
+# ---------- parte 2c-1: reasignar un turno (D68 (5), (6)) ----------
+q("update auth.users set email_confirmed_at = now() where id = %s", (cli,))
+def turno_app(staff, hh, d=day, minutes=60, source="app"):
+    s = dt.datetime.combine(d, dt.time(hh, 0), TZ)
+    return one("insert into bookings (provider_id, client_id, client_name, service_id, service_name, source, status, starts_at, ends_at, staff_id) "
+               "values (%s, %s, 'Ana López', %s, 'Masaje', %s, 'confirmed', %s, %s, %s) returning id",
+               (pid3, cli if source == "app" else None, sv3, source, s, s + dt.timedelta(minutes=minutes), staff))
+rea = lambda b, s, uid=own3, role=None: q("select booking_reassign(%s, %s)", (b, s), uid=uid, role=role)
+b20 = turno_app(tit3, 20)
+ok("fuera del horario del integrante de destino, no", err(rea(turno_app(tit3, 11), mia), "outside_hours"))
+r = rea(b20, mia)
+ok("reasigna a otro integrante dentro de su horario", not isinstance(r, Exception) and r[0][0] == {"id": b20, "staff_id": mia, "notified": True}
+   and one("select staff_id from bookings where id = %s", (b20,)) == mia, r)
+ok("queda registrado quién lo cambió",
+   q("select from_staff, to_staff, by_user from booking_staff_log where booking_id = %s", (b20,)) == [(tit3, mia, own3)])
+m1 = q("select id, body, ref from client_messages where kind = 'reassign' and user_id = %s", (cli,))
+ok("el cliente recibe el aviso con el nombre de quien lo atiende (y el horario igual)",
+   len(m1) == 1 and "ahora es con Mía" in m1[0][1] and "20:00" in m1[0][1] and m1[0][2].startswith(f"{b20}-{mia}-"), m1)
+ok("y su email entra a la cola, ligado al turno",
+   q("select kind, booking_id from email_outbox where message_id = %s", (m1[0][0],)) == [("reassign", b20)])
+ok("al mismo integrante, no", err(rea(b20, mia), "same_staff"))
+r = rea(b20, tit3)
+due = q("select subject from emails_due(50)", role="service_role")
+ok("si vuelve a cambiar antes de mandarse, el aviso viejo se saltea y sale el nuevo",
+   not isinstance(r, Exception) and one("select skip_reason from email_outbox where message_id = %s", (m1[0][0],)) == "stale"
+   and ("Cambió quién te atiende en Lu Spa",) in due, due)
+b21 = turno_app(tit3, 21)
+manual(pid3, own3, dt.datetime.combine(day, dt.time(21, 0), TZ), staff=mia, minutes=60)
+ok("con el carril del destino ocupado, slot_taken (y no cambia nada)",
+   err(rea(b21, mia), "slot_taken") and one("select staff_id from bookings where id = %s", (b21,)) == tit3)
+nico = one("select (staff_save(null, 'Nico', null, '{}'::bigint[]))->>'id'", uid=own3)
+ok("a quien no hace ese servicio, no", err(rea(b20, int(nico)), "staff_no_service"))
+q("select staff_set_active(%s, false)", (int(nico),), uid=own3)
+ok("a un integrante inactivo, no", err(rea(b20, int(nico)), "staff_unavailable"))
+ok("a un integrante de otro negocio, no", err(rea(b20, tit4), "bad_staff"))
+ok("un turno ajeno, no; el público, tampoco",
+   err(rea(b20, mia, uid=own4), "not_found") and err(rea(b20, mia, uid=None, role="anon")))
+q("update bookings set status = 'cancelled_provider' where id = %s", (b21,))
+ok("un turno cancelado o que ya empezó, no", err(rea(b21, mia), "not_reassignable"))
+ok("a un integrante de vacaciones ese día, no", err(rea(turno_app(tit3, 20, d=d3, source="manual"), mia), "slot_taken"))
+bm = turno_app(tit3, 20, d=day + dt.timedelta(days=21), source="manual")
+r = rea(bm, mia)
+ok("un turno a mano se reasigna sin aviso a nadie", not isinstance(r, Exception) and r[0][0]["notified"] is False
+   and one("select count(*) from client_messages where kind = 'reassign'") == 2, r)
+q("update message_templates set enabled = true, body = 'Te atiende {profesional} en {barberia}' where provider_id = %s and key = 'conf'", (pid3,))
+q("select notify_booking(%s, 'conf')", (b20,))
+ok("{profesional} en los mensajes del negocio es el nombre de pila de quien atiende",
+   one("select body from client_messages where kind = 'conf' and ref = %s", (str(b20),)) == "Te atiende Lu en Lu Spa")
+
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
 ok("otro dueño no ve los integrantes ajenos ni sus servicios",

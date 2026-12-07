@@ -110,6 +110,10 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `staff_has_bookings` con la lista en DETAIL; no el último, `last_staff`) y `service_staff_set`. Ninguna cancela ni mueve
     turnos: devuelven `affected` (los turnos futuros que quedaron afuera) y un servicio activo nunca queda sin nadie
     (`service_without_staff`).
+    Parte 2c-1: `booking_reassign` (un turno confirmado que no empezó pasa a otro integrante activo que hace el servicio y
+    trabaja a esa hora; carril ocupado → `slot_taken`; queda en `booking_staff_log`) y el aviso nuevo `reassign` al cliente
+    de la app (campanita, push y email; ref `turno-integrante-momento`, `message_booking_id`; si vuelve a cambiar antes de
+    mandarse, el viejo se saltea). `{profesional}` en los mensajes del negocio: el nombre de pila de quien atiende.
     Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
