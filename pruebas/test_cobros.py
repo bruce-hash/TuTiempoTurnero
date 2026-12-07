@@ -573,6 +573,13 @@ ok("purga: con la devolución pendiente, tampoco", svc_role("select purge_mp_acc
 svc_role("select refund_result(id, true, 'R-NEW') from refunds where booking_id = %s", (b_new,))
 ok("purga: con un pago de los últimos 180 días, tampoco (contracargos y reclamos)", svc_role("select purge_mp_accounts()") == 0)
 q("update payments set created_at = now() - interval '181 days' where mp_account_id = %s", (acc2,))
+# R-D1: un cobro que mp-reconcile todavía consulta frena la purga (con su cuenta, o sin cuenta en el mismo negocio)
+ck_rd1 = one("insert into mp_checkouts (token_hash, booking_ids, provider_id, mp_account_id) values (repeat('a', 64), array[%s]::bigint[], %s, %s) returning id", (b_new, pid, acc2))
+ok("R-D1: con un cobro abierto de esa cuenta, la llave no se borra", svc_role("select purge_mp_accounts()") == 0
+   and one("select status from mp_accounts where id = %s", (acc2,)) == "refunds_only")
+q("update mp_checkouts set mp_account_id = null where id = %s", (ck_rd1,))
+ok("R-D1: con un cobro abierto sin cuenta del mismo negocio, tampoco", svc_role("select purge_mp_accounts()") == 0)
+q("update mp_checkouts set closed_at = now(), closed_reason = 'gave_up' where id = %s", (ck_rd1,))
 ok("purga: sin nada pendiente, se borra la llave y queda la fila", svc_role("select purge_mp_accounts()") == 1
    and q("select status, access_token, refresh_token, mp_user_id from mp_accounts where id = %s", (acc2,))[0] == ("purged", None, None, "222"))
 ok("purga: la cuenta activa nunca se borra", one("select status from mp_accounts where id = %s", (acc1,)) == "active")
