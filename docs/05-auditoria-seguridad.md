@@ -22,7 +22,7 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Decidido** (7/12, D63), por programar. **Abierto** (se reproducen los dos) |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | **Abierto en la documentación** (docs/02, línea 41). Revisar que producción tenga la clave real |
 | S08 | Baja | Logs con respuestas completas de terceros | **En parte**: `email-send` ya no; siguen `mp-oauth` (línea 62) y `mp-create-preference` (línea 77) cuando Mercado Pago responde con error |
-| S09 | Baja | Login CSRF con `token_hash` | **Decidido** (7/12, D64), por programar. **Abierto** (`src/main.js`, `verifyOtp` con el `token_hash` del link) |
+| S09 | Baja | Login CSRF con `token_hash` | **Arreglado** (D64: con otra cuenta abierta, el link se comprueba aparte y la app pregunta; después, «Entraste como <email>»: `src/lib/link-ingreso.js`, prueba en `pruebas/rutas.js`) |
 | S10 | Baja | CSP abierta a cualquier `*.supabase.co` | **Abierto** (`public/.htaccess`) |
 | S11 | Baja | El prestador verificado se renombra sin revisión | **Decidido** (7/12, D65), por programar. **Abierto** (se reproduce) |
 | S12 | Baja | 10 funciones *invoker* sin `search_path` fijo | **Abierto** (se reproduce) |
@@ -91,7 +91,7 @@ chico.
 | S06 | Media | `dni_taken` responde si un DNI está registrado | Abierto |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | Abierto (docs/02, línea 41) |
 | S08 | Baja | Logs con respuestas completas de terceros | Abierto (`mp-oauth:62`, `mp-create-preference:69`, `email-send:51`) |
-| S09 | Baja | Login CSRF con `token_hash` | Abierto (`main.js:100`) |
+| S09 | Baja | Login CSRF con `token_hash` | Arreglado (D64, `src/lib/link-ingreso.js`) |
 | S10 | Baja | CSP abierta a cualquier `*.supabase.co` | Abierto |
 | S11 | Baja | El prestador verificado se renombra sin revisión | Abierto |
 | S12 | Baja | Funciones invoker sin `search_path` | Abierto (las mismas 10) |

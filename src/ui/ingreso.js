@@ -1,3 +1,4 @@
+import { esc } from "../lib/dom.js";
 import { S } from "../state.js";
 import { authBody } from "../views/auth/login.js";
 import { LOGO } from "./iconos.js";
@@ -21,7 +22,23 @@ function businessBlock() {
     <div class="am-sec" style="justify-content:center"><button type="button" class="lnk" data-act="bizBlockClose">Volver</button></div>
    </div></div>`;
 }
+// D64 (S09): un link de ingreso de otra cuenta, con esta sesión abierta: pregunta antes de cambiar
+function linkAskBox() {
+  const ask = S.linkAsk;
+  return `<div class="authmodal" role="dialog" aria-modal="true" aria-labelledby="amTitle">
+   <div class="am-bg" data-act="linkKeep"></div>
+   <div class="am-box"><div class="am-grab" aria-hidden="true"></div>
+    <div class="am-top"><span class="logo am-logo" aria-hidden="true">${LOGO}</span><button type="button" class="am-x" data-act="linkKeep" aria-label="Cerrar">✕</button></div>
+    <h1 class="am-h" id="amTitle">Este link es de otra cuenta</h1>
+    <p class="am-sub">En este dispositivo ya entraste como <b>${esc(ask.now || "otra cuenta")}</b>. El link es para entrar como <b>${esc(ask.other || "otra cuenta")}</b>. Si no lo pediste vos, seguí con tu cuenta.</p>
+    <button type="button" class="btn btn-pri btn-block" data-act="linkKeep">Seguir como ${esc(ask.now || "estoy")}</button>
+    <div class="am-sec" style="justify-content:center"><button type="button" class="lnk" data-act="linkSwitch">Entrar como ${esc(ask.other || "la otra cuenta")}</button></div>
+   </div></div>`;
+}
 export function authModal() {
+  if (S.linkAsk) {
+    return linkAskBox();
+  }
   if (S.bizBlock && S.user) {
     return businessBlock();
   }
