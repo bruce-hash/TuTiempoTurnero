@@ -17,29 +17,28 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S01 | Alta | El prestador liga a cualquier usuario a su lista de clientes y le escribe | **Arreglado** (la prueba da `ARREGLADO`) |
 | S02 | Media | Cambiar la contraseña no pide la actual | **Arreglado** (pide la actual y el código de reautenticación: `src/actions/contrasena-nueva.js`) |
 | S03 | Media | El cupo de emails de Auth se agota desde afuera | **Riesgo aceptado** (6/12, Bruno): sin CAPTCHA por decisión (D61). Queda mitigado en parte: desde el 4/11 no hay ingreso con código por email. El soporte de Turnstile (H30) sigue en la app, apagado mientras `config.js` no traiga `turnstileSiteKey` |
-| S04 | Media | Acaparar horarios con varias cuentas (3 cuentas bloquean 15 horarios sin pagar) | **Abierto** (se reproduce). Sin CAPTCHA (S03, riesgo aceptado), crear cuentas no tiene freno |
+| S04 | Media | Acaparar horarios con varias cuentas (3 cuentas bloquean 15 horarios sin pagar) | **Decidido** (7/12, D62), por programar. **Abierto** (se reproduce). Sin CAPTCHA (S03, riesgo aceptado), crear cuentas no tiene freno |
 | S05 | Baja | `reviews.client_id` es público | **Abierto** (se reproduce) |
-| S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Abierto** (se reproducen los dos) |
+| S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Decidido** (7/12, D63), por programar. **Abierto** (se reproducen los dos) |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | **Abierto en la documentación** (docs/02, línea 41). Revisar que producción tenga la clave real |
 | S08 | Baja | Logs con respuestas completas de terceros | **En parte**: `email-send` ya no; siguen `mp-oauth` (línea 62) y `mp-create-preference` (línea 77) cuando Mercado Pago responde con error |
-| S09 | Baja | Login CSRF con `token_hash` | **Abierto** (`src/main.js`, `verifyOtp` con el `token_hash` del link) |
+| S09 | Baja | Login CSRF con `token_hash` | **Decidido** (7/12, D64), por programar. **Abierto** (`src/main.js`, `verifyOtp` con el `token_hash` del link) |
 | S10 | Baja | CSP abierta a cualquier `*.supabase.co` | **Abierto** (`public/.htaccess`) |
-| S11 | Baja | El prestador verificado se renombra sin revisión | **Abierto** (se reproduce) |
+| S11 | Baja | El prestador verificado se renombra sin revisión | **Decidido** (7/12, D65), por programar. **Abierto** (se reproduce) |
 | S12 | Baja | 10 funciones *invoker* sin `search_path` fijo | **Abierto** (se reproduce) |
 | S13 | Baja | `public/vendor/supabase.js` 2.45.4 | **Abierto** |
 | S14 | Baja | Vencimiento del código de 6 dígitos | **Ya no aplica al ingreso** (sin código por email desde el 4/11). Queda el vencimiento de los links de los emails de Auth, en la configuración del proyecto |
-| S15 | Media (legal) | Datos que quedan al eliminar la cuenta | **En parte**: la ficha del prestador ya no guarda nombre, notas ni cumpleaños; queda el nombre en la reseña |
+| S15 | Media (legal) | Datos que quedan al eliminar la cuenta | **Decidido** (7/12, D66), por programar. **En parte**: la ficha del prestador ya no guarda nombre, notas ni cumpleaños; queda el nombre en la reseña |
 | S16 | Alta | Gastos fijos con el `fixed_id` de otro negocio | **Arreglado** (`fixed_id`/`fixed_month` solo los escriben las funciones) |
 | S17 | Media | Gasto fijo «desde 1900» sin tope | **Arreglado** (D40: solo desde el mes actual) |
-| S18 | Baja | Avisos falsos llenan el tope de `mp_webhook_events` | **Abierto** (se reproduce) |
+| S18 | Baja | Avisos falsos llenan el tope de `mp_webhook_events` | **Decidido** (7/12, D67), por programar. **Abierto** (se reproduce) |
 
 Lo abierto, en dos grupos:
 - **Sin reglas de negocio** (se puede hacer en un bloque chico): S12 (`set search_path` en las 10 funciones), S05 (no
   exponer `client_id` de las reseñas), S08 (registrar solo el código de error), S07 (docs/02), S13 (actualizar
   supabase-js) y S10 (CSP con el dominio del proyecto).
-- **Con decisión** de Bruno o del cliente: S04 (límites de reservas sin pagar), S06 (qué responde un DNI repetido),
-  S11 (revisión del nombre de un verificado), S15 (qué queda en la reseña al borrar la cuenta), S18 (tope de avisos) y
-  S09 (confirmar antes de entrar con un link).
+- **Decididos el 7/12** (Bruno), por programar en PRs chicos sin frenar F1: S04 (D62), S06 (D63), S09 (D64), S11 (D65),
+  S15 (D66) y S18 (D67). S03 queda como riesgo aceptado (D61).
 
 ---
 
