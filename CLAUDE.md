@@ -158,6 +158,16 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     cobro y la del turno, sin respaldo hacia otra; la clave de idempotencia incluye la cuenta (R-C1). `confirm_payment_core`:
     `account_mismatch` si cobró otra cuenta del negocio. Vista en `src/views/prestador/equipo.js` (`staffMpOn`, `staffMp`) y la
     cuenta que cobró en el detalle del turno (`chargeLine` en `agenda.js`). Pruebas en `test_empleados.py` y `funciones.ts`.
+  - F3 etapa 1, base (D51, D71): reservas sin cuenta, **apagadas** (`app_settings.guests_on`, `admin_set_guests`; por negocio
+    `provider_settings.guests_ok`, prendido). Un turno de invitado es de la app (`source 'app'`, `client_id` null, `guest_id` →
+    `booking_guests`; `client_name`/`client_phone` llevan sus datos). Reserva solo desde la Edge Function `guest-booking`
+    (`guest_book`, service_role: seña obligatoria, sin sellos ni series, topes con candado por email/celular y por negocio
+    3 + 1 por integrante, máx. 8; una cuenta de negocio da `guest_limit`; idempotente por `request_id`) y el mismo cobro
+    (`_shared/preferencia.ts`). El invitado entra con un enlace (`guest_links`, solo el sha256; el del navegador lo da
+    `guest_book`, el del email `email-send` con el HMAC de la fila y `GUEST_LINK_KEY`, `guest_email_link`): `guest_reservation`,
+    `guest_cancel` (con constancia), `guest_forget`. Avisos solo por email y de una reserva pagada (conf, r24, reassign, cancel;
+    `client_messages`/`email_outbox` con `guest_id`). Se anonimiza a los 180 días (`guests_purge` en `daily_cleanup`). Si después
+    crea una cuenta con el mismo email no adopta las fichas (`link_client`). Pruebas en `test_invitados.py` y `funciones.ts`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

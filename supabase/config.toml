@@ -30,3 +30,7 @@ verify_jwt = false
 # con CRON_SECRET, no con un JWT) recibía 401
 [functions.holidays-sync]
 verify_jwt = false
+
+# F3 (D51): la reserva sin cuenta, sin sesión (la autoriza el enlace o los topes de la base)
+[functions.guest-booking]
+verify_jwt = false
