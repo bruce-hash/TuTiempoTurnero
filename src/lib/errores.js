@@ -22,6 +22,7 @@ const ERRS = {
   already_registered: "Ya tenés un perfil de profesional.",
   bad_dni: "El DNI tiene que tener 7 u 8 números, sin puntos.",
   dni_taken: "Ese DNI ya está registrado en otro negocio de TuTiempo. Si es tuyo, escribinos.",
+  dni_too_many: "Probaste varios DNI hoy. Probá de nuevo mañana o escribinos.",
   dni_locked: "Tu DNI ya está verificado: para cambiarlo, escribinos.",
   dni_missing: "Falta el número de DNI: el profesional lo carga en su panel, en Perfil.",
   dni_photos_missing: "Faltan las fotos del DNI (frente y dorso): el profesional las sube en su panel, en Perfil.",
