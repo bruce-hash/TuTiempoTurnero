@@ -4,7 +4,7 @@
 --     (lo frena bookings_no_overlap_lane). Queda en booking_staff_log. No cambia precio, seña ni cobro.
 --   · aviso nuevo 'reassign' al cliente de la app (D68 (6)): campanita, push y email. ref = «turno-integrante-momento»
 --     (cada cambio, su aviso); si el turno vuelve a cambiar antes de mandarse, el viejo se saltea ('stale').
---   · {profesional} en los mensajes del negocio (notify_booking): el nombre de pila de quien atiende (D68 (15)).
+--   · {profesional} en los mensajes del negocio (notify_booking): el nombre de quien atiende, como lo cargó el negocio (D68 (15)).
 
 -- ---------- Tipos de aviso ----------
 alter table public.client_messages drop constraint if exists client_messages_kind_check;
@@ -91,8 +91,8 @@ begin
   end if;
   select id, name, address, slug into p from public.providers where id = b.provider_id;
   lt := b.starts_at at time zone public.provider_tz(b.provider_id);
-  -- F1 (D68 (6), (15)): {profesional} es el nombre de pila de quien atiende; sin integrante, el negocio
-  who := coalesce((select nullif(split_part(btrim(s.name), ' ', 1), '') from public.provider_staff s where s.id = b.staff_id), p.name);
+  -- F1 (D68 (6), (15)): {profesional} es el nombre de quien atiende, como lo cargó el negocio; sin integrante, el negocio
+  who := coalesce((select nullif(btrim(s.name), '') from public.provider_staff s where s.id = b.staff_id), p.name);
   body := replace(replace(replace(replace(replace(replace(replace(t.body,
             '{nombre}', split_part(coalesce(b.client_name, ''), ' ', 1)), '{barberia}', p.name),
             '{dia}', dias[extract(dow from lt)::int + 1] || ' ' || extract(day from lt)::int || '/' || extract(month from lt)::int),
@@ -355,9 +355,9 @@ begin
   exception when exclusion_violation then raise exception 'slot_taken';
   end;
   insert into public.booking_staff_log (booking_id, from_staff, to_staff, by_user) values (b.id, b.staff_id, s.id, auth.uid());
-  -- aviso al cliente de la app (D68 (6)); con su nombre de pila (D68 (15))
+  -- aviso al cliente de la app (D68 (6)), con el nombre como lo cargó el negocio (D68 (15))
   if b.source = 'app' and b.client_id is not null then
-    nm := coalesce(nullif(split_part(btrim(s.name), ' ', 1), ''), s.name);
+    nm := btrim(s.name);
     select name into pname from public.providers where id = pid;
     body := 'Tu turno del ' || dias[extract(dow from ls)::int + 1] || ' ' || extract(day from ls)::int || '/' || extract(month from ls)::int ||
             ' a las ' || to_char(ls, 'HH24:MI') || ' en ' || pname || ' ahora es con ' || nm || '. El horario no cambia.';

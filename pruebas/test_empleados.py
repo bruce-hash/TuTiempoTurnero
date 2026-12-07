@@ -356,8 +356,8 @@ ok("un turno a mano se reasigna sin aviso a nadie", not isinstance(r, Exception)
    and one("select count(*) from client_messages where kind = 'reassign'") == 2, r)
 q("update message_templates set enabled = true, body = 'Te atiende {profesional} en {barberia}' where provider_id = %s and key = 'conf'", (pid3,))
 q("select notify_booking(%s, 'conf')", (b20,))
-ok("{profesional} en los mensajes del negocio es el nombre de pila de quien atiende",
-   one("select body from client_messages where kind = 'conf' and ref = %s", (str(b20),)) == "Te atiende Lu en Lu Spa")
+ok("{profesional} en los mensajes del negocio es el nombre de quien atiende",
+   one("select body from client_messages where kind = 'conf' and ref = %s", (str(b20),)) == "Te atiende Lu Spa en Lu Spa")
 
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
