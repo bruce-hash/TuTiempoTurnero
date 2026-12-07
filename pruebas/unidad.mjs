@@ -276,5 +276,19 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
   ok("avisos bloqueados (Android y compu): el candado, sin lo del iPhone", /candado/.test(pushAllowWhere(ANDROID, "Linux", 5)) && /candado/.test(pushAllowWhere(PC, "Win32", 0)) && pushIosReinstall(ANDROID, "Linux", 5) === "" && pushIosReinstall(PC, "Win32", 0) === "");
 }
 
+{
+  // E-19: preguntas previas del rubro: qué viaja a book_slot y qué ve el profesional
+  const { cleanIntake, intakeAlerts, intakeQuestions, intakeRows } = await import("../src/lib/preguntas.js");
+  ok("preguntas: cada rubro trae las suyas (uñas: forma, largo, diseño)", intakeQuestions("u").map(([k]) => k).join() === "forma,largo,diseno" && intakeQuestions("zz").length === 0);
+  ok("preguntas: viaja solo lo del rubro, con una opción válida y texto de hasta 200",
+     JSON.stringify(cleanIntake("u", { forma: "Almendra", largo: "Larguísimo", diseno: "  francesita " + "x".repeat(300), otra: "y", estilo: "Fade" }))
+       === JSON.stringify({ forma: "Almendra", diseno: ("francesita " + "x".repeat(300)).slice(0, 200) }));
+  ok("preguntas: sin respuestas, nada", JSON.stringify(cleanIntake("u", {})) === "{}" && JSON.stringify(cleanIntake("u", null)) === "{}" && JSON.stringify(cleanIntake("u", { forma: 3 })) === "{}");
+  ok("preguntas: el profesional ve pregunta y respuesta en el orden del rubro (y lo desconocido con su clave)",
+     JSON.stringify(intakeRows("u", { diseno: "francesita", forma: "Coffin", vieja: "dato" })) === JSON.stringify([["Forma", "Coffin"], ["¿Qué diseño o color querés?", "francesita"], ["vieja", "dato"]])
+     && intakeRows("u", null).length === 0 && intakeRows("u", { forma: "  " }).length === 0);
+  ok("preguntas: los avisos al profesional (alergia al tinte, embarazo)", intakeAlerts("p", { alergia: "Sí" }).length === 1 && intakeAlerts("m", { embarazo: "Sí" })[0].startsWith("Embarazada") && intakeAlerts("u", { forma: "Coffin" }).length === 0);
+}
+
 console.log(F ? `${F} FALLAS` : "TODO OK");
 process.exit(F ? 1 : 0);

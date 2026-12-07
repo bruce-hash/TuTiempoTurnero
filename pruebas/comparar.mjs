@@ -89,6 +89,9 @@ async function pagina(browser, { relojFijo }) {
 // recuadro fijos; el resto de la pantalla se compara igual, texto y píxeles.
 async function normalizar(page) {
   await page.evaluate(() => {
+    // Etapa 1 (6/12, cambio a propósito): las preguntas previas del rubro vuelven a la confirmación (src/lib/preguntas.js;
+    // la versión de referencia no las tenía). Se saca el recuadro y el resto se compara igual; lo nuevo lo prueba e2e.js (E-19)
+    document.querySelectorAll("#app .panel.intake").forEach((el) => el.remove());
     // 4/11 (íconos propios, cambio a propósito): los emojis de la interfaz pasaron a ser íconos SVG (src/lib/iconos.js).
     // En las dos versiones, cada emoji de esa lista y cada svg.ic pasan a ser el mismo carácter (■), con el tamaño de
     // letra de donde están; los lugares que cambiaron de forma por el ícono (el círculo arriba de una pantalla, la lupa

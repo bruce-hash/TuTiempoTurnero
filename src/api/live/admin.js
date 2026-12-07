@@ -8,6 +8,7 @@ import { safeRedirect } from "../../lib/dom.js";
 import { isoToLocal, localToIso, relDate } from "../../lib/fechas.js";
 import { pr } from "../../lib/prestadores.js";
 import { selAdds } from "../../lib/servicios.js";
+import { cleanIntake } from "../../lib/preguntas.js";
 import { checkRoutes } from "../../lib/recarga.js";
 import { S } from "../../state.js";
 import { render } from "../../ui/render.js";
@@ -190,7 +191,8 @@ export const liveAdmin = {
           p_extra: rep ? 3 : 0,
           p_pay: S.payM === "cash" ? "cash" : S.payM === "reward" ? "reward" : "mp",
           p_addons: addonIds,
-          p_intake: {},
+          // E-19: las respuestas a las preguntas previas del rubro (la base las vuelve a limpiar)
+          p_intake: cleanIntake(svc[3], S.intake),
         }),
       );
     } catch (err) {
