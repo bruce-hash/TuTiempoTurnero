@@ -152,6 +152,75 @@ done_b = one("insert into bookings (provider_id, source, status, starts_at, ends
 ok("un turno atendido de un integrante inactivo puede volver a Confirmado (Deshacer asistió)",
    not err(q("update bookings set status = 'confirmed' where id = %s", (done_b,))))
 
+# ---------- parte 2a: el turnero por integrante ----------
+pid3, acc3 = negocio(mkuser("lu@emp.ar", "Lu"), "Lu Spa", "30111003", "2284 3")
+own3 = one("select owner_id from providers where id = %s", (pid3,))
+tit3 = one("select id from provider_staff where provider_id = %s and is_default", (pid3,))
+sv3 = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'm', 'Masaje', 60, 20000) returning id", (pid3,), uid=own3)
+day = (dt.datetime.now(TZ) + dt.timedelta(days=6)).date()
+slots = lambda staff, d=day, dur=60: [r[0] for r in q("select staff_slot_starts(%s, %s, %s, %s)", (pid3, staff, d, dur))]
+ok("con un solo integrante, slot_starts y el turnero del titular dan lo mismo",
+   [r[0] for r in q("select slot_starts(%s, %s, 60)", (pid3, day))] == slots(tit3) and len(slots(tit3)) == 13)
+mia = one("insert into provider_staff (provider_id, name, sort, own_hours) values (%s, 'Mía', 1, true) returning id", (pid3,))
+q("insert into service_staff values (%s, %s, %s)", (sv3, mia, pid3))   # en la parte 2b, con staff_save
+dow = int(one("select extract(dow from %s::date)", (day,)))
+q("insert into staff_hours values (%s, %s, 1, '06:00', '09:00'), (%s, %s, 2, '20:00', '22:00')", (mia, dow, mia, dow))
+ok("un integrante con horario propio tiene sus franjas, aunque estén fuera del horario del negocio",
+   [t.strftime("%H:%M") for t in slots(mia)] == ["06:00", "07:00", "08:00", "20:00", "21:00"], slots(mia))
+ok("un día sin franjas propias, no trabaja", slots(mia, day + dt.timedelta(days=1)) == [])
+q("insert into bookings (provider_id, source, status, starts_at, ends_at, staff_id) values (%s,'manual','confirmed',%s,%s,%s)",
+  (pid3, dt.datetime.combine(day, dt.time(7, 0), TZ), dt.datetime.combine(day, dt.time(8, 0), TZ), mia))
+ok("el turno de un integrante solo ocupa su carril",
+   "07:00" not in [t.strftime("%H:%M") for t in slots(mia)] and len(slots(tit3)) == 13)
+q("insert into bookings (provider_id, source, status, starts_at, ends_at, service_name) values (%s,'block','confirmed',%s,%s,'Reunión')",
+  (pid3, dt.datetime.combine(day, dt.time(10, 0), TZ), dt.datetime.combine(day, dt.time(11, 0), TZ)))
+ok("un bloqueo de un rato del local saca ese horario a todos los integrantes",
+   "10:00" not in [t.strftime("%H:%M") for t in slots(tit3)] and len(slots(tit3)) == 12)
+d2 = day + dt.timedelta(days=7)
+q("insert into bookings (provider_id, source, status, starts_at, ends_at, service_name) values (%s,'block','confirmed',%s,%s,'🏖️ Vacaciones')",
+  (pid3, dt.datetime.combine(d2, dt.time(8, 0), TZ), dt.datetime.combine(d2, dt.time(21, 0), TZ)))
+ok("un día de vacaciones del local no tiene horarios para nadie (aunque el horario propio sea más largo)", slots(tit3, d2) == [] and slots(mia, d2) == [])
+d3 = day + dt.timedelta(days=14)
+q("insert into bookings (provider_id, source, status, starts_at, ends_at, service_name, staff_id) values (%s,'block','confirmed',%s,%s,'🏖️ Vacaciones',%s)",
+  (pid3, dt.datetime.combine(d3, dt.time(6, 0), TZ), dt.datetime.combine(d3, dt.time(22, 0), TZ), mia))
+ok("las vacaciones de un integrante solo cierran su día", slots(mia, d3) == [] and len(slots(tit3, d3)) == 13)
+ok("staff_slot_fits sigue la misma cuenta",
+   one("select staff_slot_fits(%s, %s, %s, 60)", (pid3, mia, dt.datetime.combine(day, dt.time(20, 0)))) is True
+   and one("select staff_slot_fits(%s, %s, %s, 60)", (pid3, mia, dt.datetime.combine(day, dt.time(10, 0)))) is False)
+ok("el turnero de un integrante de otro negocio no da nada", slots(tit) == [])
+
+# próximo horario libre: el de cualquier integrante activo que haga algún servicio activo
+q("update provider_staff set active = (id = %s) where provider_id = %s", (mia, pid3))
+nf = one("select next_free_slot(%s)", (pid3,), role="anon")
+ok("el próximo horario libre es el del integrante activo (Mía, el día de su horario propio, 06:00)",
+   nf is not None and nf.astimezone(TZ).replace(tzinfo=None) == dt.datetime.combine(day, dt.time(6, 0)), nf)
+q("delete from service_staff where staff_id = %s", (mia,))
+ok("un integrante sin servicios no cuenta para el próximo horario libre", one("select next_free_slot(%s)", (pid3,), role="anon") is None)
+q("insert into service_staff values (%s, %s, %s)", (sv3, mia, pid3))
+q("update provider_staff set active = true where provider_id = %s", (pid3,))
+
+# lo que lee la app
+bz = q("select * from provider_busy(%s, %s, %s)", (pid3, day, day), role="anon")
+ok("los ocupados públicos dicen de qué integrante son (y null para los bloqueos del local)",
+   sorted((b[3] is None, b[3]) for b in bz) == sorted([(False, mia), (True, None)]), bz)
+g = one("select get_provider(%s)", (pid3,), role="anon")
+ok("la ficha pública trae los integrantes activos con sus servicios y su horario propio",
+   [(x["id"], x["services"], len(x["hours"]), x["own_hours"]) for x in g["staff"]] == [(tit3, [sv3], 0, False), (mia, [sv3], 2, True)], g["staff"])
+q("update provider_staff set active = false where id = %s", (mia,))
+ok("un integrante inactivo no aparece en la ficha", [x["id"] for x in one("select get_provider(%s)", (pid3,), role="anon")["staff"]] == [tit3])
+q("update provider_staff set active = true where id = %s", (mia,))
+mb = one("select my_bookings()", uid=cli)
+ok("Mis turnos dice con qué integrante es cada turno", all("staff_name" in x and "staff_id" in x for x in mb)
+   and any(x["staff_name"] == "Sofía Estudio" for x in mb), [(x.get("staff_id"), x.get("staff_name")) for x in mb])
+q("update bookings set status = 'done' where provider_id = %s and staff_id = %s", (pid3, mia))
+occ_all = one("select coalesce(sum(busy_min), 0) from provider_occupancy(%s, %s)", (day, day), uid=own3)
+occ_mia = one("select coalesce(sum(busy_min), 0) from provider_occupancy(%s, %s, %s)", (day, day, mia), uid=own3)
+occ_tit = one("select coalesce(sum(busy_min), 0) from provider_occupancy(%s, %s, %s)", (day, day, tit3), uid=own3)
+ok("la ocupación se puede ver por integrante (D68 (13))", (occ_all, occ_mia, occ_tit) == (60, 60, 0), (occ_all, occ_mia, occ_tit))
+ok("el turnero de un integrante no lo puede pedir la app (interno)",
+   err(q("select staff_slot_starts(%s, %s, %s, 60)", (pid3, mia, day), role="anon"))
+   and err(q("select staff_slot_starts(%s, %s, %s, 60)", (pid3, mia, day), uid=own3)))
+
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
 ok("otro dueño no ve los integrantes ajenos ni sus servicios",

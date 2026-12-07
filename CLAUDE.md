@@ -101,6 +101,10 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `bookings_staff_guard` completa el único integrante activo (con varios, `staff_required`) y frena un compromiso nuevo con
     un integrante inactivo (`staff_unavailable` como `exclusion_violation` → `slot_taken`/devolución).
     `bookings.charge_account_id` (D50): la cuenta que tiene que cobrar; null = la principal (en F1, siempre null).
+    Parte 2a (turnero): `staff_hours_of`, `staff_slot_starts`/`staff_slot_fits` (la cuenta de `slot_starts` por carril:
+    sus turnos y los bloqueos del local; un día 🏖️ del local o suyo sin horarios); `slot_starts`/`slot_fits` conservan su
+    firma y son el carril del titular; `next_free_slot` mira a todos los activos con algún servicio; `provider_busy` suma
+    `staff_id`, `get_provider` suma `staff`, `my_bookings` suma `staff_id`/`staff_name` y `provider_occupancy` acepta `p_staff`.
     Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
