@@ -141,21 +141,34 @@ results = [None] * N
 barrier = threading.Barrier(N)
 
 
+who = clients
+
+
 def attempt(i):
-    tx = Tx(uid=clients[i])
+    tx = Tx(uid=who[i])
     barrier.wait()
     r = tx.run("select book_slot(%s, %s)", (sv, start))
     results[i] = code(r)
     tx.end(commit=not isinstance(r, Exception))
 
 
-ths = [threading.Thread(target=attempt, args=(i,)) for i in range(N)]
-[t.start() for t in ths]; [t.join() for t in ths]
 # el que llega cuando el ganador ya confirmó ve el horario ocupado antes de insertar (slot_not_available, «Ese horario ya
-# no está disponible»); el que choca en la inserción, slot_taken («Ese horario se acaba de ocupar»)
-ok(f"{N} reservas a la vez del mismo horario: gana una sola y las demás reciben slot_taken o slot_not_available",
-   results.count("ok") == 1 and results.count("slot_taken") + results.count("slot_not_available") == N - 1, results)
-ok("en la base queda un solo turno en ese horario", taken_at(start) == 1)
+# no está disponible»); el que choca en la inserción, slot_taken («Ese horario se acaba de ocupar»). Sin «deadlock
+# detected»: las inserciones del mismo negocio van en fila (bookings_insert_queue). Cinco rondas, porque el deadlock
+# dependía del orden en que llegaban (en el CI falló 1 de 2 veces, en local casi nunca).
+rounds = []
+for rnd in range(5):
+    start = at(3, 10 + rnd)
+    who = clients if rnd == 0 else [mkuser(f"r{rnd}c{i}@conc.ar", f"Ronda {rnd} {i}") for i in range(N)]
+    results = [None] * N
+    barrier = threading.Barrier(N)
+    ths = [threading.Thread(target=attempt, args=(i,)) for i in range(N)]
+    [t.start() for t in ths]; [t.join() for t in ths]
+    rounds.append((results.count("ok") == 1 and results.count("slot_taken") + results.count("slot_not_available") == N - 1
+                   and taken_at(start) == 1, results))
+ok(f"{N} reservas a la vez del mismo horario (5 rondas): gana una sola y las demás reciben slot_taken o slot_not_available",
+   all(r[0] for r in rounds), [r[1] for r in rounds if not r[0]])
+ok("en la base queda un solo turno en cada horario", all(taken_at(at(3, 10 + rnd)) == 1 for rnd in range(5)))
 
 # ---------- la inserción espera a la otra transacción sin confirmar ----------
 for commit in (True, False):
@@ -164,10 +177,13 @@ for commit in (True, False):
     ra = a.run("select book_slot(%s, %s)", (sv, start))
     th, out = in_thread(lambda: b.run("select book_slot(%s, %s)", (sv, start)))
     blocked = wait_blocked(b.pid, a.pid)
+    # espera en la fila del negocio (candado), no dentro del índice: así nunca se traban entre sí
+    queued = one("select count(*) from pg_locks where pid = %s and not granted and locktype = 'advisory'", (b.pid,)) == 1
     a.end(commit=commit)
     th.join()
     rb = out["r"]; b.end(commit=not isinstance(rb, Exception))
     if commit:
+        ok("la segunda reserva espera en la fila del negocio (candado), no en el índice", queued)
         ok("la segunda reserva espera a la primera sin confirmar y, al confirmarse la primera, recibe slot_taken",
            code(ra) == "ok" and blocked and code(rb) == "slot_taken", (code(ra), blocked, code(rb)))
     else:

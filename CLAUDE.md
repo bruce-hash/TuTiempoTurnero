@@ -93,6 +93,8 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (F2) e invitados (F3) completan el núcleo con `create or replace` de la MISMA firma (hasta entonces, invitado, celular,
     seña obligatoria e integrante dan `not_supported`). El cobro en MP se arma en `supabase/functions/_shared/preferencia.ts`
     (`openPreference`): quien llama valida los holds; el monto sale de la base.
+    Toda inserción en `bookings` hace fila por negocio (trigger `bookings_insert_queue`, candado de la transacción): sin
+    él, reservas a la vez del mismo horario podían terminar en «deadlock detected» en vez de `slot_taken`.
   - F1 · Empleados (D50, D55, D56, D68), parte 1 (base): cada negocio tiene integrantes (`provider_staff`; el titular,
     `is_default`, lo crea un trigger al dar de alta el negocio; `user_id` previsto para cuentas de integrantes, sin grant),
     `service_staff` (quién hace cada servicio; un servicio nuevo va a todos los activos), `staff_hours` (horario propio si
