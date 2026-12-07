@@ -615,6 +615,53 @@ async function turnoConMargen(p) {
   await pg.click("[data-act=blockOpen]"); await pg.fill("#bkf", "20:00"); await pg.fill("#bkt", "21:00"); await pg.click("#fBlock button[type=submit]"); await wait(600);
   ok("bloqueo guardado en la base", (await q("select count(*)::int c from bookings where source='block'"))[0].c === 1);
   await pg.evaluate((x) => { S.aday = x; render() }, d); await wait(300);
+  // ---------- F1 · Empleados (3b): Perfil → Equipo en vivo ----------
+  // al final la deja con un solo integrante activo, como antes (agendar a mano con integrante llega en la parte siguiente)
+  {
+    const pidS = (await q("select id from providers where name like 'Sofía%'"))[0].id;
+    const provName = (await q("select name from providers where id = $1", [pidS]))[0].name;
+    const team = async () =>
+      await q(`select s.name, s.is_default, s.active, s.own_hours, (select count(*)::int from service_staff ss where ss.staff_id = s.id) svcs,
+                      (select coalesce(json_agg(json_build_object('dow', h.dow, 'shift', h.shift, 'opens', h.opens::text, 'closes', h.closes::text)), '[]') from staff_hours h where h.staff_id = s.id) hours
+                 from provider_staff s where s.provider_id = $1 order by s.id`, [pidS]);
+    const teamUntil = async (test) => { for (let i = 0; i < 30; i++) { if (test(await team())) return true; await wait(200); } return false; };
+    const nSvcs = (await q("select count(*)::int c from services where provider_id = $1 and active", [pidS]))[0].c;
+    await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
+    ok("F1: Perfil → Equipo tiene su dirección y muestra solo a la titular («Vos»)",
+       pg.url().endsWith("/panel/perfil?ver=equipo") && (await pg.locator(".eqrow").count()) === 1 && (await pg.locator(".eqyou").count()) === 1, pg.url());
+    await pg.click("[data-act=eqAdd]");
+    ok("F1: la primera vez que suma a alguien, «¿Vos también atendés?»", (await pg.locator(".eqme").count()) === 1);
+    await pg.fill("#eqn", "Lucía"); await pg.fill("#eqmy", "Sofía");
+    // Lucía hace solo el primer servicio y tiene horario propio: los martes a la tarde
+    // (la casilla va oculta dentro de su etiqueta, como los rubros: se toca la etiqueta)
+    const boxes = pg.locator(".eqsvcs label");
+    for (let i = 1; i < (await boxes.count()); i++) await boxes.nth(i).click();
+    await pg.click("[data-act=eqOwn][data-v='1']");
+    await pg.check("#hd2");
+    for (const dow of [0, 1, 3, 4, 5, 6]) await pg.uncheck("#hd" + dow);
+    await pg.uncheck("#hm2"); await pg.check("#ht2"); await pg.fill("#htf2", "15:00"); await pg.fill("#htt2", "20:00");
+    await pg.click("#fEquipo [type=submit]");
+    const want = (r) => r.length === 2 && r[0].is_default && r[0].name === "Sofía" && r[0].active && r[0].svcs === nSvcs
+      && !r[1].is_default && r[1].name === "Lucía" && r[1].active && r[1].own_hours && r[1].svcs === 1
+      && JSON.stringify(r[1].hours) === JSON.stringify([{ dow: 2, shift: 2, opens: "15:00:00", closes: "20:00:00" }]);
+    ok("F1: Lucía queda en la base con su servicio y su horario, y la titular con el nombre que escribió",
+       await teamUntil(want), JSON.stringify(await team()));
+    ok("F1: el equipo en pantalla: Sofía (Vos) y Lucía con horario propio",
+       (await pg.locator(".eqrow").allTextContents()).some((t) => t.includes("Lucía") && t.includes("Horario propio")));
+    // «No atiendo» con turnos por delante: muestra los turnos y no la desactiva
+    await pg.click(".eqrow:has(.eqyou) [data-act=eqOff]"); await wait(300);
+    ok("F1: «No atiendo» con turnos por delante los muestra antes (la reserva de Ana) y no cambia nada",
+       /turnos? por delante/.test(await pg.locator(".eqask").innerText()) && (await pg.locator(".eqask li").count()) >= 1 && (await pg.locator("[data-act=eqOffOk]").count()) === 0
+       && (await team())[0].active);
+    await pg.click("[data-act=eqAskNo]");
+    // dar de baja a Lucía (no tiene turnos) y volver a dejar el nombre del negocio a la titular
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqOff]"); await pg.click("[data-act=eqOffOk]");
+    ok("F1: dar de baja a Lucía", await until(`select active from provider_staff where provider_id = $1 and name = 'Lucía'`, [pidS], (r) => r[0] && r[0].active === false));
+    ok("F1: Lucía pasa a «No atienden»", (await pg.locator(".eqrow.off").allTextContents()).some((t) => t.includes("Lucía")));
+    await pg.click(".eqrow:has(.eqyou) [data-act=eqEdit]"); await pg.fill("#eqn", provName); await pg.click("#fEquipo [type=submit]");
+    ok("F1: editar el nombre de la titular", await until(`select name from provider_staff where provider_id = $1 and is_default`, [pidS], (r) => r[0] && r[0].name === provName));
+    await pg.click("[data-act=eqBack]"); await wait(300);
+  }
   // productos y gastos
   await pg.click("[data-btab=productos]"); await pg.click("[data-act=prodOpen]"); await pg.fill("#pnn", "Gel top coat"); await pg.fill("#pnp", "8000"); await pg.fill("#pns", "3");
   await pg.click("#fProd button[type=submit]"); await wait(600);

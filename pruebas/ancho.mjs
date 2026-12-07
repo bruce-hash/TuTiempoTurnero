@@ -190,6 +190,15 @@ for (const [name, viewport] of WIDTHS) {
       await check(`panel · ${tab} · ${act}`);
     }
   }
+  // F1 · Empleados: Perfil → Equipo, el alta (con «¿Vos también atendés?») y el horario propio abierto
+  await page.click("[data-btab=perfil]");
+  await page.click("[data-act=toEquipo]");
+  await check("panel · perfil · equipo");
+  await page.click("[data-act=eqAdd]");
+  await check("panel · perfil · equipo · sumar");
+  await page.click("[data-act=eqOwn][data-v='1']");
+  await check("panel · perfil · equipo · horario propio");
+  await page.click("[data-act=eqCancel]");
   // 4/11 · Bloque 3: Clientes → Seguidores, con "Ofrecer" abierto
   await page.click("[data-btab=clientes]");
   await page.click("[data-act=ctab][data-t=seguidores]");

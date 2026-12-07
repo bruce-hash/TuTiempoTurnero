@@ -72,6 +72,11 @@ export function setBtab(tab) {
     S.fp = "dia";
   }
   S.btab = tab;
+  // F1: Perfil → Equipo se cierra al cambiar de pestaña
+  S.perfVer = null;
+  S.eqEdit = null;
+  S.eqAsk = null;
+  S.eqNote = null;
   S.delAsk = null;
   S.movEd = null;
   S.movDel = null;

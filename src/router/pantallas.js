@@ -213,6 +213,10 @@ function openPanel(parts, params, path) {
     S.ctab = ver === "seguidores" || ver === "bloqueados" ? ver : "clientes";
     S.cliAsk = null;
   }
+  // F1: /panel/perfil?ver=equipo
+  if (tab === "perfil") {
+    S.perfVer = params.get("ver") === "equipo" ? "equipo" : null;
+  }
   const clientId = params.get("cliente");
   if (tab === "clientes" && clientId) {
     const name = Object.keys(store.CLIENTS).find((key) => String(store.CLIENTS[key].id) === clientId);

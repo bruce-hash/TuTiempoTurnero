@@ -95,6 +95,9 @@ async function normalizar(page) {
     // Etapa 1 (6/12, cambio a propósito): las preguntas previas del rubro vuelven a la confirmación (src/lib/preguntas.js;
     // la versión de referencia no las tenía). Se saca el recuadro y el resto se compara igual; lo nuevo lo prueba e2e.js (E-19)
     document.querySelectorAll("#app .panel.intake").forEach((el) => el.remove());
+    // F1 · Empleados (7/12, cambio a propósito): Perfil suma la tarjeta «Equipo». Se neutraliza en las dos versiones; lo
+    // nuevo lo prueban e2e.js y ancho.mjs.
+    document.querySelectorAll("#app .eqcard").forEach((el) => el.remove());
     // 4/11 (íconos propios, cambio a propósito): los emojis de la interfaz pasaron a ser íconos SVG (src/lib/iconos.js).
     // En las dos versiones, cada emoji de esa lista y cada svg.ic pasan a ser el mismo carácter (■), con el tamaño de
     // letra de donde están; los lugares que cambiaron de forma por el ícono (el círculo arriba de una pantalla, la lupa

@@ -127,6 +127,12 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     el siguiente). Una serie va toda con el mismo (D68 (11)). `charge_account_for` es la única que decide la cuenta que
     cobra (`bookings.charge_account_id`; en F1 null = la principal).
     Pruebas en `pruebas/test_empleados.py`.
+    Frontend 3b, parte 1 (equipo): `src/lib/equipo.js` (`store.STAFF[pid]`: `staffAll`/`staffActive`/`hasTeam`/`whoDoes`/
+    `staffCfg`; el perfil público trae los activos de `get_provider`, el panel todos con `loadStaff`; en la demo cada negocio
+    arranca con su titular). Perfil → Equipo (`/panel/perfil?ver=equipo`, `S.perfVer`; `src/views/prestador/equipo.js`,
+    `src/actions/prestador-equipo.js`): alta, nombre tal como lo carga la dueña, servicios, horario propio (los mismos campos
+    que Horarios), «No atiendo» / dar de baja (con turnos por delante, los muestra y no deja) y volver a activar; la primera
+    vez, «¿Vos también atendés?» con su nombre. Los turnos del panel y los ocupados públicos traen `staff`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

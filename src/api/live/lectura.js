@@ -6,6 +6,7 @@ import { FOLLOW, pr } from "../../lib/prestadores.js";
 import { S } from "../../state.js";
 import { store } from "../../store.js";
 import { avatarUrl, mediaUrl } from "../../ui/fotos.js";
+import { staffFromProvider } from "../../lib/equipo.js";
 
 export const liveLectura = {
   live: true,
@@ -115,6 +116,8 @@ export const liveLectura = {
       deleted: false,
     });
     store.CFGS[prov.id] = cfgFromDb(data.settings, data.hours);
+    // F1 · Empleados: los integrantes activos, sus servicios y su horario propio
+    staffFromProvider(prov.id, data.staff);
     (data.services || []).forEach((svc) => {
       if (svc.stamp_goal) {
         store.CFGS[prov.id].stamps.goals[svc.id] = svc.stamp_goal;
@@ -170,6 +173,8 @@ export const liveLectura = {
             busy: true,
             cliente: "",
             dayBlock: !!row.day_block,
+            // F1: de qué integrante es (null: todo el local)
+            staff: row.staff_id == null ? null : row.staff_id,
           },
           isoToLocal(row.starts_at),
         ),

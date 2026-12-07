@@ -172,7 +172,13 @@ export function describe() {
     const clientId = tab === "clientes" && S.cli ? clientIdOf(S.cli) : null;
     // 4/11: Clientes → Seguidores tiene su dirección (/panel/clientes?ver=seguidores; la del push "Nuevo seguidor")
     // D45: y Clientes → Bloqueados (/panel/clientes?ver=bloqueados)
-    const ver = tab === "clientes" && clientId == null && (S.ctab === "seguidores" || S.ctab === "bloqueados") ? S.ctab : null;
+    // F1: y Perfil → Equipo (/panel/perfil?ver=equipo)
+    const ver =
+      tab === "clientes" && clientId == null && (S.ctab === "seguidores" || S.ctab === "bloqueados")
+        ? S.ctab
+        : tab === "perfil" && S.perfVer === "equipo"
+          ? "equipo"
+          : null;
     return {
       url: withParams("/panel/" + PANEL_TABS[tab], { cliente: clientId, ver, historia: S.story ? S.story.i : null }),
       key: `panel:${tab}${clientId != null ? ":cliente:" + clientId : ""}${ver ? ":" + ver : ""}${S.story ? ":historia" : ""}`,
