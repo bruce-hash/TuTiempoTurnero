@@ -2069,13 +2069,16 @@ async function turnoConMargen(p) {
   await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
   ok("C29: …y las vuelve a encender", (await q("select stamps_on from app_settings"))[0].stamps_on === true);
   // ---------- D62 (S04): tope de reservas sin pagar de cuentas nuevas, desde Comisión ----------
-  await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds");
+  // la carga del panel del admin vuelve a dibujar la pantalla: se espera a que termine antes de escribir (en el CI, más
+  // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
+  await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds"); await p3.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   ok("D62: el admin ve el tope (3 reservas, cuentas de menos de 7 días)", (await p3.inputValue("#nhMax")) === "3" && (await p3.inputValue("#nhDays")) === "7");
   await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(400);
   ok("D62: un tope fuera de rango no se guarda", /de 1 a 50/.test(await p3.locator("#nherr").innerText()) && (await q("select new_holds_max from app_settings"))[0].new_holds_max === 3);
-  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(1200);
+  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10"); await p3.click("#fNewHolds [type=submit]");
+  const nhOk = await until("select new_holds_max, new_account_days from app_settings", [], (rows) => rows[0].new_holds_max === 4 && rows[0].new_account_days === 10);
   const nh = (await q("select new_holds_max, new_account_days from app_settings"))[0];
-  ok("D62: el admin lo cambia", nh.new_holds_max === 4 && nh.new_account_days === 10, JSON.stringify(nh));
+  ok("D62: el admin lo cambia", nhOk, JSON.stringify(nh));
   await q("update app_settings set new_holds_max = 3, new_account_days = 7");
   // ---------- Bloque D (D26): "Exigir DNI para aprobar prestadores" apagada desde Comisión ----------
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("[data-act=admReqDni]");
