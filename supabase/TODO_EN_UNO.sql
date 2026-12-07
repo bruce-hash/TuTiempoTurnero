@@ -15015,3 +15015,1246 @@ end $$;
 revoke execute on function public.purge_mp_accounts() from public, anon, authenticated;
 grant execute on function public.purge_mp_accounts() to service_role;
 
+-- ===================== 20261207233000_cerrar_con_atendidos.sql =====================
+-- =====================================================================
+-- TuTiempo · H39: cerrar todo el local un día con turnos ya atendidos (por ejemplo, cerrar hoy a la tarde) fallaba: el 🏖️
+-- del local iba de la primera a la última hora y chocaba con los turnos 'done' en bookings_no_overlap_lane, y toda la
+-- llamada se cancelaba. Ahora el 🏖️ del local cubre el día menos lo que sigue ocupado (lo atendido), en partes, como ya
+-- hacía el de un integrante. bookings_block_reopen ya espera a que no quede ningún 🏖️ del local ese día.
+-- block_days como en 20261207210000_vacaciones_dormidas.sql salvo ese insert. Idempotente; no borra datos.
+-- =====================================================================
+create or replace function public.block_days(p_from date, p_to date, p_reason text default 'Vacaciones', p_staff bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); tz text; d date; o time; c time; r record; why text; lst jsonb := '[]'; nb int := 0; today date;
+        pieces tstzmultirange; piece tstzrange;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  tz := public.provider_tz(pid); today := (now() at time zone tz)::date;
+  if p_from is null or p_to is null or p_to < p_from then raise exception 'bad_range'; end if;
+  if p_from < today then raise exception 'past_days'; end if;
+  if p_to - p_from > 92 then raise exception 'range_too_long'; end if;
+  if p_staff is not null then
+    if not exists (select 1 from public.provider_staff where id = p_staff and provider_id = pid) then raise exception 'bad_staff'; end if;
+    perform 1 from public.provider_staff where id = p_staff for update;   -- nadie le reserva en el medio
+    -- D68 (4): con turnos confirmados en esos días, primero reasignarlos o cancelarlos
+    select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                                 'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+      into lst
+      from public.bookings b
+     where b.provider_id = pid and b.staff_id = p_staff and b.source in ('app','manual') and b.status = 'confirmed'
+       and b.starts_at >= p_from::timestamp at time zone tz and b.starts_at < (p_to + 1)::timestamp at time zone tz;
+    if jsonb_array_length(lst) > 0 then raise exception 'staff_has_bookings' using detail = lst::text; end if;
+  end if;
+  why := '🏖️ ' || left(coalesce(nullif(btrim(regexp_replace(coalesce(p_reason, ''), '[[:cntrl:]<>]', '', 'g')), ''), 'Día libre'), 40);
+  for d in select g::date from generate_series(p_from, p_to, interval '1 day') g loop
+    if p_staff is null then
+      select min(x.opens), max(x.closes) into o, c from (
+        select opens, closes from public.provider_hours where provider_id = pid and dow = extract(dow from d)::int
+        union all
+        select h.opens, h.closes from public.provider_staff s cross join lateral public.staff_hours_of(s.id, extract(dow from d)::int) h
+         where s.provider_id = pid and s.active and s.own_hours) x;
+    else
+      select min(opens), max(closes) into o, c from public.staff_hours_of(p_staff, extract(dow from d)::int);
+    end if;
+    if o is null then continue; end if;                                   -- ese día no atiende
+    -- ya cerrado ese día: por el local, o (las del integrante) por él
+    if exists (select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+               and staff_id is not distinct from p_staff
+               and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then continue; end if;
+    if p_staff is not null and exists (
+         select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+            and staff_id is null and status = 'confirmed' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then
+      -- el local ya está cerrado ese día: sus vacaciones quedan guardadas (dormidas, 'expired') y valen si el local reabre
+      insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+      values (pid, 'Día bloqueado', why, 'block', 'expired', (d + o) at time zone tz, (d + c) at time zone tz, 0, p_staff);
+      nb := nb + 1;
+      continue;
+    end if;
+    if p_staff is not null then
+      -- F1 (D68 (4)): las de un integrante no cancelan nada (ya se verificó que no tiene confirmados); sus reservas en
+      -- pago vencen y el bloqueo cubre su horario sin pisar los bloqueos del local ni lo que ya atendió hoy
+      update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+       where provider_id = pid and staff_id = p_staff and status = 'hold'
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      delete from public.bookings where provider_id = pid and source = 'block' and staff_id = p_staff
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+             - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+        into pieces
+        from public.bookings b
+       where b.provider_id = pid and (b.staff_id is null or b.staff_id = p_staff) and b.status in ('hold','confirmed','done')
+         and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+      for piece in select unnest(pieces) loop
+        insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+        values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0, p_staff);
+      end loop;
+      nb := nb + 1;
+      continue;
+    end if;
+    for r in select b.id, b.client_id, b.client_name, b.service_name, b.starts_at, b.source, b.status, b.paid_mp + b.paid_wallet as paid,
+                    coalesce(nullif(b.client_phone, ''), (select nullif(pc.phone, '') from public.provider_clients pc where pc.provider_id = pid and pc.user_id = b.client_id limit 1),
+                             (select nullif(pf.phone, '') from public.profiles pf where pf.id = b.client_id)) as tel
+             from public.bookings b
+             where b.provider_id = pid and b.source in ('app','manual') and b.status in ('confirmed','hold')
+               and b.starts_at >= d::timestamp at time zone tz and b.starts_at < (d + 1)::timestamp at time zone tz
+             order by b.starts_at loop
+      if r.status = 'hold' then
+        update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second' where id = r.id;   -- no estaba pagado
+        continue;
+      end if;
+      -- sin devolución automática: el prestador se encarga (devuelve la seña o reprograma)
+      update public.bookings set status = 'cancelled_provider', refund_pending = 0, hold_expires_at = null,
+             settle_by_provider = (r.source = 'app' and r.paid > 0) where id = r.id;
+      perform public.stamp_refund(r.id);
+      if r.source = 'app' then perform public.notify_booking(r.id, 'cancel'); end if;
+      lst := lst || jsonb_build_object('id', r.id, 'name', r.client_name, 'service', r.service_name, 'day', to_char(d, 'YYYY-MM-DD'),
+                                       'time', to_char(r.starts_at at time zone tz, 'HH24:MI'), 'app', r.client_id is not null, 'tel', r.tel, 'paid', r.paid);
+    end loop;
+    -- las vacaciones de un integrante no se borran: quedan dormidas ('expired', fuera de la no superposición) mientras el
+    -- local esté cerrado, y bookings_block_reopen las vuelve a activar si el local reabre ese día
+    update public.bookings set status = 'expired'
+     where provider_id = pid and source = 'block' and staff_id is not null and status = 'confirmed'
+       and coalesce(service_name, '') like '🏖️%' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    delete from public.bookings where provider_id = pid and source = 'block'
+       and not (staff_id is not null and coalesce(service_name, '') like '🏖️%')
+       and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    -- H39: lo que ya se atendió ese día (o lo que siga ocupando un carril) queda; el 🏖️ del local cubre el resto, en partes
+    select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+           - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+      into pieces
+      from public.bookings b
+     where b.provider_id = pid and b.status in ('hold','confirmed','done')
+       and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+    for piece in select unnest(pieces) loop
+      insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price)
+      values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0);
+    end loop;
+    nb := nb + 1;
+  end loop;
+  return jsonb_build_object('blocked', nb, 'cancelled', lst);
+end $$;
+revoke all on function public.block_days(date, date, text, bigint) from public, anon;
+grant execute on function public.block_days(date, date, text, bigint) to authenticated;
+
+-- ===================== 20261207234000_cuentas_nuevas_tope.sql =====================
+-- =====================================================================
+-- TuTiempo · D62 (S04): acaparar horarios con cuentas nuevas.
+-- Un negocio no puede tener más de N reservas sin pagar abiertas a la vez (holds de la app que todavía no vencieron) hechas
+-- por cuentas nuevas (creadas hace menos de M días). Con el tope lleno, la reserva de una cuenta nueva choca como un horario
+-- ocupado (exclusion_violation): el núcleo de la reserva ya lo convierte en slot_taken («Ese horario se acaba de ocupar») o,
+-- en una serie, saltea ese turno. Una serie cuenta como una sola reserva. N (3) y M (7 días) se cambian desde el admin
+-- (app_settings; M = 0 apaga el tope). La retención sigue en 10 minutos. Las cuentas con más antigüedad no cambian.
+-- Idempotente; no borra datos.
+-- =====================================================================
+alter table public.app_settings add column if not exists new_holds_max smallint not null default 3 check (new_holds_max between 1 and 50);
+alter table public.app_settings add column if not exists new_account_days smallint not null default 7 check (new_account_days between 0 and 90);
+
+create or replace function public.bookings_new_account_holds() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare cfg record; n int;
+begin
+  if new.source <> 'app' or new.status <> 'hold' or new.client_id is null then return new; end if;
+  select new_holds_max, new_account_days into cfg from public.app_settings where id;
+  if cfg is null or cfg.new_account_days = 0 then return new; end if;
+  -- solo las cuentas nuevas
+  if not exists (select 1 from auth.users u where u.id = new.client_id
+                  and u.created_at > now() - make_interval(days => cfg.new_account_days)) then
+    return new;
+  end if;
+  -- de a una por negocio: dos cuentas nuevas reservando a la vez no pasan las dos el tope
+  perform pg_advisory_xact_lock(hashtextextended('tt-new-holds-' || new.provider_id, 0));
+  select count(distinct coalesce(b.series_id::text, b.id::text)) into n
+    from public.bookings b join auth.users u on u.id = b.client_id
+   where b.provider_id = new.provider_id and b.source = 'app' and b.status = 'hold' and b.hold_expires_at > now()
+     and u.created_at > now() - make_interval(days => cfg.new_account_days)
+     and (new.series_id is null or b.series_id is distinct from new.series_id);   -- la serie que se está armando, una vez
+  if n >= cfg.new_holds_max then
+    raise exception 'new_account_holds' using errcode = 'exclusion_violation';
+  end if;
+  return new;
+end $$;
+revoke all on function public.bookings_new_account_holds() from public, anon, authenticated;
+drop trigger if exists bookings_new_account_holds on public.bookings;
+create trigger bookings_new_account_holds before insert on public.bookings
+  for each row execute function public.bookings_new_account_holds();
+
+-- el admin cambia el tope y la antigüedad
+create or replace function public.admin_set_new_holds(p_max int, p_days int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  if p_max is null or p_max not between 1 and 50 or p_days is null or p_days not between 0 and 90 then raise exception 'bad_value'; end if;
+  update public.app_settings set new_holds_max = p_max, new_account_days = p_days, updated_at = now() where id;
+  return jsonb_build_object('max', p_max, 'days', p_days);
+end $$;
+revoke execute on function public.admin_set_new_holds(int, int) from public, anon, authenticated;
+grant execute on function public.admin_set_new_holds(int, int) to authenticated;
+
+-- ===================== 20261207235000_registro_avisos_mp.sql =====================
+-- =====================================================================
+-- TuTiempo · D67 (S18): el tope del registro de avisos de Mercado Pago no lo llenan los avisos falsos.
+-- - El tope de 500 registros por hora de mp_webhook_events cuenta solo los rechazos de antes de procesar
+--   (bad_signature, stale_signature, no_signature, bad_request): cualquiera puede mandarlos.
+-- - Esos rechazos se guardan sin número de pago (el número viene de un pedido sin firma válida, no prueba nada), así la
+--   deduplicación de 24 h los junta en una fila por motivo y prestador, con hits.
+-- - Los registros de pagos reales (recovered, unknown_provider, wrong_collector y los demás) nunca quedan afuera.
+-- mp_webhook_event como en 20261111000000_mp_firma.sql más eso. Idempotente; no borra datos.
+-- =====================================================================
+create or replace function public.mp_webhook_event(p_payment_id text, p_provider bigint, p_account bigint, p_reason text,
+                                                   p_detail text default null, p_diag jsonb default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare early boolean := p_reason in ('bad_signature','stale_signature','no_signature','bad_request');
+        pay text := case when p_reason in ('bad_signature','stale_signature','no_signature','bad_request') then null
+                         else nullif(left(regexp_replace(coalesce(p_payment_id, ''), '[^A-Za-z0-9_-]', '', 'g'), 40), '') end;
+        prov bigint := (select id from public.providers where id = p_provider);
+        acc bigint := (select id from public.mp_accounts where id = p_account);
+        det text := nullif(left(btrim(regexp_replace(coalesce(p_detail, ''), '[[:cntrl:]<>]', ' ', 'g')), 160), '');
+        dg jsonb := case when jsonb_typeof(p_diag) = 'object' then p_diag end;
+        hit bigint;
+begin
+  -- un diagnóstico demasiado largo no se guarda entero: queda la marca
+  if dg is not null and octet_length(dg::text) > 2000 then dg := jsonb_build_object('truncated', true); end if;
+  -- D67: el tope cuenta solo los rechazos de antes de procesar
+  if early and (select count(*) from public.mp_webhook_events
+                 where last_at > now() - interval '1 hour'
+                   and reason in ('bad_signature','stale_signature','no_signature','bad_request')) >= 500 then
+    return;
+  end if;
+  update public.mp_webhook_events set hits = hits + 1, last_at = now(), detail = coalesce(det, detail), diag = coalesce(dg, diag)
+   where id = (select id from public.mp_webhook_events
+                where reason = p_reason and mp_payment_id is not distinct from pay and provider_id is not distinct from prov
+                  and last_at > now() - interval '24 hours'
+                order by last_at desc limit 1)
+  returning id into hit;
+  if hit is null then
+    insert into public.mp_webhook_events (mp_payment_id, provider_id, mp_account_id, reason, detail, diag)
+    values (pay, prov, acc, p_reason, det, dg);
+  end if;
+end $$;
+revoke execute on function public.mp_webhook_event(text, bigint, bigint, text, text, jsonb) from public, anon, authenticated;
+grant execute on function public.mp_webhook_event(text, bigint, bigint, text, text, jsonb) to service_role;
+
+-- ===================== 20261207235500_resenas_al_borrar.sql =====================
+-- =====================================================================
+-- TuTiempo · D66 (S15): al eliminar la cuenta, sus reseñas quedan firmadas como «Cliente» (sin su nombre).
+-- delete_my_account como en 20261001000004_functions.sql más el cambio de author. Idempotente; no borra datos (la reseña
+-- queda: estrellas, texto y respuesta del profesional).
+-- =====================================================================
+create or replace function public.delete_my_account() returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid := auth.uid(); n int;
+begin
+  if uid is null then raise exception 'login_required'; end if;
+  if public.my_provider() is not null then raise exception 'delete_provider_first'; end if;
+  update public.bookings set status = case when status = 'hold' then 'expired' else 'cancelled_client' end, client_name = 'Cliente eliminado', client_phone = null
+   where client_id = uid and status in ('confirmed','hold') and starts_at > now();
+  get diagnostics n = row_count;
+  update public.bookings set client_name = 'Cliente eliminado', client_phone = null where client_id = uid;
+  update public.provider_clients set user_id = null, phone = null where user_id = uid;
+  -- D66: la reseña queda, sin el nombre de quien la escribió
+  update public.reviews set author = 'Cliente' where client_id = uid;
+  delete from auth.users where id = uid;   -- en cascada: perfil, billetera, seguidos, lista de espera
+  return jsonb_build_object('status','deleted','cancelled', n);
+end $$;
+revoke execute on function public.delete_my_account() from public, anon;
+grant execute on function public.delete_my_account() to authenticated;
+
+-- ===================== 20261207235800_nombres_prohibidos.sql =====================
+-- =====================================================================
+-- TuTiempo · D65 (S11): nombre de un profesional aprobado.
+-- - Se rechazan los nombres de negocio que contengan «tutiempo», «mercado pago» o «soporte», sin importar mayúsculas,
+--   tildes, espacios ni signos («Soporte TuTiempo», «MercadoPago», «Tu-Tiempo»). La lista vive en la base
+--   (blocked_name_words) y vale al dar de alta y al cambiar el nombre (name_not_allowed). Un nombre viejo que ya la
+--   tuviera no se toca mientras no cambie.
+-- - Cada cambio de nombre de un profesional aprobado (activo o suspendido) queda en provider_name_changes y le llega al
+--   admin en «Para revisar» (admin_name_changes).
+-- Idempotente; no borra datos.
+-- =====================================================================
+create table if not exists public.blocked_name_words (
+  word text primary key check (word ~ '^[a-z0-9]{3,40}$')   -- ya normalizada: minúsculas, sin tildes, sin espacios ni signos
+);
+alter table public.blocked_name_words enable row level security;
+revoke all on public.blocked_name_words from public, anon, authenticated;
+grant select on public.blocked_name_words to service_role;
+insert into public.blocked_name_words (word) values ('tutiempo'), ('mercadopago'), ('soporte') on conflict (word) do nothing;
+
+create or replace function public.name_key(p text) returns text
+language sql immutable set search_path = public, extensions as $$
+  select regexp_replace(lower(extensions.unaccent(coalesce(p, ''))), '[^a-z0-9]', '', 'g')
+$$;
+revoke all on function public.name_key(text) from public, anon, authenticated;
+
+create or replace function public.name_blocked(p text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.blocked_name_words w where position(w.word in public.name_key(p)) > 0)
+$$;
+revoke all on function public.name_blocked(text) from public, anon, authenticated;
+
+create table if not exists public.provider_name_changes (
+  id          bigint generated always as identity primary key,
+  provider_id bigint not null references public.providers(id) on delete cascade,
+  old_name    text not null check (char_length(old_name) <= 200),
+  new_name    text not null check (char_length(new_name) <= 200),
+  created_at  timestamptz not null default now()
+);
+create index if not exists provider_name_changes_at on public.provider_name_changes (created_at desc);
+alter table public.provider_name_changes enable row level security;
+revoke all on public.provider_name_changes from public, anon, authenticated;
+grant select, insert on public.provider_name_changes to service_role;
+
+create or replace function public.providers_name_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'UPDATE' and new.name is not distinct from old.name then return new; end if;
+  if public.name_blocked(new.name) then raise exception 'name_not_allowed'; end if;
+  if tg_op = 'UPDATE' and old.status in ('active','suspended') then
+    insert into public.provider_name_changes (provider_id, old_name, new_name) values (new.id, left(old.name, 200), left(new.name, 200));
+  end if;
+  return new;
+end $$;
+revoke all on function public.providers_name_guard() from public, anon, authenticated;
+drop trigger if exists providers_name_guard on public.providers;
+create trigger providers_name_guard before insert or update of name on public.providers
+  for each row execute function public.providers_name_guard();
+
+-- «Para revisar»: los cambios de nombre de los últimos 30 días (el admin los da por vistos con admin_alert_mark, 'name:<id>')
+create or replace function public.admin_name_changes() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'provider_id', c.provider_id, 'old_name', c.old_name, 'new_name', c.new_name,
+                                                       'created_at', c.created_at, 'current_name', p.name, 'status', p.status) order by c.created_at desc)
+                     from public.provider_name_changes c join public.providers p on p.id = c.provider_id
+                    where c.created_at > now() - interval '30 days' and p.status <> 'deleted'), '[]'::jsonb);
+end $$;
+revoke execute on function public.admin_name_changes() from public, anon, authenticated;
+grant execute on function public.admin_name_changes() to authenticated;
+
+-- ===================== 20261207235900_dni_repetido.sql =====================
+-- =====================================================================
+-- TuTiempo · D63 (S06): DNI repetido.
+-- - Solo bloquea el DNI de un profesional aprobado (activo o suspendido): el de un alta pendiente ya no le impide
+--   registrarse al dueño real. Aprobar a un profesional con el DNI de otro aprobado da dni_taken.
+-- - Hasta 3 intentos por cuenta en 24 h de cargar un DNI que tiene otro profesional aprobado (dni_attempts); después,
+--   dni_too_many. save_my_dni devuelve {error: 'dni_taken'} en vez de cortar (si cortara, el intento no quedaría
+--   guardado); la app lo muestra igual que antes.
+-- - El admin ve los DNI repetidos entre altas (admin_dni_dups): «este DNI ya está en otra alta pendiente».
+-- Idempotente; no borra datos.
+-- =====================================================================
+create table if not exists public.dni_attempts (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index if not exists dni_attempts_user on public.dni_attempts (user_id, created_at desc);
+alter table public.dni_attempts enable row level security;
+revoke all on public.dni_attempts from public, anon, authenticated;
+grant select, insert, delete on public.dni_attempts to service_role;
+
+create or replace function public.dni_attempts_today(p_uid uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from public.dni_attempts where user_id = p_uid and created_at > now() - interval '24 hours'
+$$;
+-- otro profesional APROBADO (activo o suspendido) ya tiene ese DNI
+create or replace function public.dni_taken_by_other(p_dni text, p_pid bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.provider_private pp join public.providers p on p.id = pp.provider_id
+                  where pp.dni_number = p_dni and pp.provider_id <> coalesce(p_pid, 0) and p.status in ('active','suspended'))
+$$;
+revoke all on function public.dni_attempts_today(uuid), public.dni_taken_by_other(text, bigint) from public, anon, authenticated;
+
+-- el número no se repite entre aprobados (los pendientes pueden tener el mismo; se resuelve al aprobar)
+create or replace function public.provider_private_dni_unique() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.dni_number is not null and (tg_op = 'INSERT' or new.dni_number is distinct from old.dni_number) then
+    perform pg_advisory_xact_lock(hashtext('tt-dni:' || new.dni_number));
+    if public.dni_taken_by_other(new.dni_number, new.provider_id) then
+      raise exception 'dni_taken' using errcode = 'unique_violation';
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- al aprobar (pasar a activo o suspendido): nadie más aprobado con ese DNI
+create or replace function public.providers_dni_on_approve() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare dn text;
+begin
+  if new.status in ('active','suspended') and old.status not in ('active','suspended') then
+    select dni_number into dn from public.provider_private where provider_id = new.id;
+    if dn is not null then
+      perform pg_advisory_xact_lock(hashtext('tt-dni:' || dn));
+      if public.dni_taken_by_other(dn, new.id) then raise exception 'dni_taken'; end if;
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function public.providers_dni_on_approve() from public, anon, authenticated;
+drop trigger if exists providers_dni_on_approve on public.providers;
+create trigger providers_dni_on_approve before update of status on public.providers
+  for each row execute function public.providers_dni_on_approve();
+
+-- ---------- El dueño carga su número ----------
+-- save_my_dni (la app desde D63) devuelve {ok} o {error: 'dni_taken'}: si cortara con un error, el intento no quedaría
+-- guardado. set_my_dni (la app vieja, en caché) hace lo mismo sin devolver nada: con un DNI ajeno no guarda el número
+-- (la app vieja lo ve sin cargar al volver a leer el estado) y el intento cuenta igual.
+create or replace function public.save_my_dni(p_dni text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); pid bigint := public.my_provider(); verified boolean;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select dni_verified into verified from public.providers where id = pid;
+  if verified then raise exception 'dni_locked'; end if;   -- ya verificado: lo cambia solo TuTiempo
+  if coalesce(p_dni, '') !~ '^[0-9]{7,8}$' then raise exception 'bad_dni'; end if;
+  if public.dni_attempts_today(uid) >= 3 then raise exception 'dni_too_many'; end if;
+  perform pg_advisory_xact_lock(hashtext('tt-dni:' || p_dni));
+  if public.dni_taken_by_other(p_dni, pid) then
+    insert into public.dni_attempts (user_id) values (uid);
+    return jsonb_build_object('error', 'dni_taken');
+  end if;
+  update public.provider_private set dni_number = p_dni where provider_id = pid;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.save_my_dni(text) from public, anon;
+grant execute on function public.save_my_dni(text) to authenticated;
+
+create or replace function public.set_my_dni(p_dni text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.save_my_dni(p_dni);
+end $$;
+revoke execute on function public.set_my_dni(text) from public, anon;
+grant execute on function public.set_my_dni(text) to authenticated;
+
+-- ---------- Alta (como en 20261101180000_turnos_duracion.sql, con el DNI de D63) ----------
+create or replace function public.register_provider(p_name text, p_address text, p_categories text[], p_phone text,
+                                                    p_dni text, p_instagram text default null, p_city text default 'olavarria')
+returns bigint
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); pid bigint; cid smallint; base text; sl text; n int := 0; c text; d int;
+begin
+  if uid is null then raise exception 'login_required'; end if;
+  if exists (select 1 from public.providers where owner_id = uid) then raise exception 'already_registered'; end if;
+  if p_categories is null or array_length(p_categories,1) is null then raise exception 'category_required'; end if;
+  if array_length(p_categories,1) > 6 then raise exception 'too_many_categories'; end if;
+  if p_dni is not null and p_dni !~ '^[0-9]{7,8}$' then raise exception 'bad_dni'; end if;
+  -- D63: el DNI que ya tiene un profesional aprobado no se guarda (cuenta como intento; con 3 por día, dni_too_many).
+  -- El alta sigue sin DNI y lo carga después (set_my_dni): así el alta no dice qué DNI están registrados.
+  if p_dni is not null then
+    if public.dni_attempts_today(uid) >= 3 then raise exception 'dni_too_many'; end if;
+    if public.dni_taken_by_other(p_dni, null) then
+      insert into public.dni_attempts (user_id) values (uid);
+      p_dni := null;
+    end if;
+  end if;
+  select id into cid from public.cities where slug = p_city;
+  if cid is null then raise exception 'bad_city'; end if;
+  base := trim(both '-' from regexp_replace(lower(extensions.unaccent(p_name)), '[^a-z0-9]+', '-', 'g'));
+  if char_length(base) < 3 then base := 'prestador'; end if;
+  base := left(base, 50); sl := base;
+  -- Bloque B: las palabras reservadas se tratan como un slug ocupado (llevan sufijo: panel → panel-1)
+  while exists (select 1 from public.providers where slug = sl) or public.is_reserved_slug(sl) loop
+    n := n + 1; sl := base || '-' || n;
+  end loop;
+  insert into public.providers (owner_id, slug, name, address, city_id, instagram, hue, status)
+  values (uid, sl, left(p_name, 80), left(p_address, 160), cid, left(p_instagram, 60), (abs(hashtext(sl)) % 360), 'pending')
+  returning id into pid;
+  begin
+    insert into public.provider_private (provider_id, phone, dni_number) values (pid, left(p_phone, 40), p_dni);
+  exception when unique_violation then
+    raise exception 'dni_taken';
+  end;
+  insert into public.provider_settings (provider_id) values (pid);
+  foreach c in array p_categories loop
+    insert into public.provider_categories (provider_id, category_id) values (pid, c) on conflict do nothing;
+  end loop;
+  for d in 1 .. 5 loop
+    insert into public.provider_hours values (pid, d, 1, '09:00', '12:00'), (pid, d, 2, '15:00', '21:00');
+  end loop;
+  insert into public.provider_hours values (pid, 6, 1, '09:00', '13:00');
+  insert into public.message_templates (provider_id, key, enabled, body) values
+   (pid,'conf',true,'¡Hola {nombre}! Tu turno en {barberia} quedó para el {dia} a las {hora}. Te esperamos en {direccion}.'),
+   (pid,'r24',true,'{nombre}, te recordamos tu turno mañana a las {hora} en {barberia}. Te esperamos en {direccion}.'),
+   (pid,'r2',true,'¡Nos vemos a las {hora}! Si te demorás, avisá con un toque: {link}'),
+   (pid,'rev',true,'¡Gracias por venir, {nombre}! ¿Nos dejás tu opinión? {link}'),
+   (pid,'back',true,'{nombre}, ya te toca tu próximo turno. ¿Te reservo? Elegí tu horario: {link}'),
+   (pid,'bday',false,'¡Feliz cumpleaños, {nombre}! Este mes tenés 15% off. Reservá: {link}');
+  return pid;
+end $$;
+
+
+-- ---------- Admin: DNI repetidos entre altas no eliminadas ----------
+create or replace function public.admin_dni_dups() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('id', a.provider_id, 'others', d.others))
+    from public.provider_private a join public.providers pa on pa.id = a.provider_id and pa.status <> 'deleted'
+    cross join lateral (select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'status', p.status) order by p.id) as others
+                          from public.provider_private b join public.providers p on p.id = b.provider_id
+                         where b.dni_number = a.dni_number and b.provider_id <> a.provider_id and p.status <> 'deleted') d
+   where a.dni_number is not null and d.others is not null), '[]'::jsonb);
+end $$;
+revoke execute on function public.admin_dni_dups() from public, anon, authenticated;
+grant execute on function public.admin_dni_dups() to authenticated;
+
+-- ===================== 20261207235910_mp_cuentas_secundarias.sql =====================
+-- =====================================================================
+-- TuTiempo · Bloque 3d (D49, D55, D57, D58; R-C1 en _shared/preferencia.ts): cuentas secundarias de Mercado Pago.
+-- Salen APAGADAS (app_settings.secondary_accounts_on = false, D58): con el interruptor apagado nada cambia para nadie
+-- (todas las señas van a la principal, como hoy) y no se puede conectar una secundaria.
+-- - La principal es la cuenta de la dueña (mp_accounts.is_primary; una sola activa por negocio, mp_accounts_one_active).
+--   Cada secundaria es de un integrante (mp_assignments: qué integrante tiene cada cuenta; nunca mp_accounts.staff_id),
+--   la conecta él con el link que le pasa la dueña (mp-oauth con el integrante) y cobra recién cuando la dueña la confirma
+--   (mp_confirm, F2-10 b). Una secundaria activa por integrante.
+-- - charge_account_for (la única que decide la cuenta que cobra, D50): el turno con un integrante que tiene su secundaria
+--   activa, confirmada y con llave → esa cuenta; si no, la principal (null). Quien atiende y quien cobra son la misma
+--   persona (D55, D56). Integrante sin cuenta que cobre: sus señas van a la principal y la dueña recibe el aviso mp_staff
+--   una vez por integrante y por mes (D57).
+-- - El precio sale del plazo del negocio, igual para todas las cuentas (F2-7 queda para Bruno: ver docs/01-decisiones.md).
+-- - checkout_open: una sola cuenta por cobro y la del turno. confirm_payment_core: si cobró otra cuenta, confirma igual y
+--   va a revisar (account_mismatch). Las funciones que esperaban «la activa» miran solo la principal.
+-- - Guardas: no se desconecta la secundaria con turnos pagados a futuro en esa cuenta (account_has_paid_bookings) ni se
+--   da de baja al integrante con turnos pagados a futuro en su cuenta (staff_has_paid_bookings).
+-- Idempotente; no borra datos.
+-- =====================================================================
+
+alter table public.app_settings add column if not exists secondary_accounts_on boolean not null default false;
+
+create or replace function public.secondary_accounts_enabled() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select secondary_accounts_on from public.app_settings where id), false)
+$$;
+create or replace function public.admin_set_secondary_accounts(p_on boolean) returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  update public.app_settings set secondary_accounts_on = coalesce(p_on, false), updated_at = now() where id;
+  return coalesce(p_on, false);
+end $$;
+revoke execute on function public.secondary_accounts_enabled(), public.admin_set_secondary_accounts(boolean) from public, anon;
+grant execute on function public.secondary_accounts_enabled() to anon, authenticated;
+grant execute on function public.admin_set_secondary_accounts(boolean) to authenticated;
+
+-- ---------- Cuentas: la principal y las secundarias ----------
+alter table public.mp_accounts add column if not exists is_primary boolean not null default true;
+alter table public.mp_accounts add column if not exists confirmed_at timestamptz;   -- secundaria: cuándo la confirmó la dueña
+alter table public.mp_accounts add column if not exists confirmed_by uuid;
+-- una sola principal activa por negocio. Mismo nombre que el índice de antes (que era «una sola activa»): así, al volver a
+-- correr TODO_EN_UNO.sql, el «create unique index if not exists» viejo no lo vuelve a crear con la regla de antes
+drop index if exists public.mp_accounts_one_active;
+create unique index mp_accounts_one_active on public.mp_accounts (provider_id) where status = 'active' and is_primary;
+
+-- de quién es cada secundaria (la cuenta queda ligada al integrante aunque después se desconecte: historial de cobros)
+create table if not exists public.mp_assignments (
+  mp_account_id bigint primary key references public.mp_accounts(id) on delete cascade,
+  staff_id      bigint not null,
+  provider_id   bigint not null,
+  created_at    timestamptz not null default now(),
+  foreign key (staff_id, provider_id) references public.provider_staff(id, provider_id) on delete cascade
+);
+create index if not exists mp_assignments_staff on public.mp_assignments (staff_id);
+alter table public.mp_assignments enable row level security;
+revoke all on public.mp_assignments from public, anon, authenticated;
+grant select, insert, update, delete on public.mp_assignments to service_role;
+
+-- la cuenta y el integrante de una secundaria tienen que ser del mismo negocio, y la principal no tiene integrante
+create or replace function public.mp_assignment_check() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from public.mp_accounts a where a.id = new.mp_account_id and a.provider_id = new.provider_id and not a.is_primary) then
+    raise exception 'bad_assignment';
+  end if;
+  return new;
+end $$;
+revoke all on function public.mp_assignment_check() from public, anon, authenticated;
+drop trigger if exists mp_assignment_check on public.mp_assignments;
+create trigger mp_assignment_check before insert or update on public.mp_assignments
+  for each row execute function public.mp_assignment_check();
+
+alter table public.mp_oauth_states add column if not exists staff_id bigint;   -- conexión de la secundaria de un integrante
+
+alter table public.mp_account_log drop constraint if exists mp_account_log_action_check;
+alter table public.mp_account_log add constraint mp_account_log_action_check
+  check (action in ('connect','reconnect','change','disconnect','error','expired','save_failed',
+                    'staff_connect','staff_reconnect','staff_confirm','staff_disconnect'));
+
+-- aviso nuevo para la dueña: una secundaria conectada que falta confirmar, o un integrante cuyas señas van a su cuenta
+alter table public.provider_notices drop constraint if exists provider_notices_kind_check;
+alter table public.provider_notices add constraint provider_notices_kind_check
+  check (kind in ('mp_refunded','mp_charged_back','mp_in_mediation','mp_reconnect','mp_cost','mp_connect','new_follower','mp_term','holiday',
+                  'suspended','reactivated','holiday_bookings','new_booking','client_cancel','mp_linked','mp_staff'));
+
+-- la secundaria activa de un integrante (puede faltar confirmarla)
+create or replace function public.staff_account(p_staff bigint) returns bigint
+language sql stable security definer set search_path = public as $$
+  select a.id from public.mp_assignments m join public.mp_accounts a on a.id = m.mp_account_id
+   where m.staff_id = p_staff and a.status = 'active' and not a.is_primary
+   order by a.connected_at desc, a.id desc limit 1
+$$;
+-- una cuenta que puede crear cobros: activa, con llave vigente y, si es secundaria, confirmada por la dueña
+create or replace function public.mp_account_can_charge(p_account bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.mp_accounts a where a.id = p_account and a.status = 'active'
+                 and a.access_token is not null and (a.expires_at is null or a.expires_at > now())
+                 and (a.is_primary or a.confirmed_at is not null))
+$$;
+revoke all on function public.staff_account(bigint), public.mp_account_can_charge(bigint) from public, anon, authenticated;
+
+-- ---------- Qué cuenta cobra (D49, D55, D57): la misma firma que en F1 ----------
+create or replace function public.charge_account_for(p_provider bigint, p_service bigint, p_pick boolean, p_staff bigint,
+                                                     p_starts timestamptz, p_ends timestamptz, p_ignore bigint) returns bigint
+language plpgsql stable security definer set search_path = public as $$
+declare acct bigint;
+begin
+  if p_staff is null or not public.secondary_accounts_enabled() then return null; end if;
+  -- la titular cobra en la principal
+  if exists (select 1 from public.provider_staff where id = p_staff and provider_id = p_provider and is_default) then return null; end if;
+  acct := public.staff_account(p_staff);
+  if acct is not null and public.mp_account_can_charge(acct) then return acct; end if;
+  return null;   -- D57: sin cuenta que cobre, la principal (con aviso a la dueña: bookings_staff_account_notice)
+end $$;
+revoke execute on function
+  public.charge_account_for(bigint, bigint, boolean, bigint, timestamptz, timestamptz, bigint) from public, anon, authenticated, service_role;
+
+-- D57: el aviso a la dueña cuando un turno de la app de un integrante (no la titular) se cobra en la principal. Uno por
+-- integrante y por mes; nunca frena la reserva.
+create or replace function public.bookings_staff_account_notice() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare nm text; acct bigint;
+begin
+  if new.source <> 'app' or new.staff_id is null or new.charge_account_id is not null or not public.secondary_accounts_enabled() then
+    return null;
+  end if;
+  select name into nm from public.provider_staff where id = new.staff_id and not is_default;
+  if nm is null then return null; end if;
+  begin
+    acct := public.staff_account(new.staff_id);
+    insert into public.provider_notices (provider_id, kind, ref, body)
+    values (new.provider_id, 'mp_staff',
+            'sin-cuenta-' || new.staff_id || '-' || to_char(now() at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM'),
+            nm || ' todavía no cobra con su cuenta de Mercado Pago: sus señas se cobran en tu cuenta. '
+            || case when acct is not null then 'Ya la conectó: confirmala en Perfil → Equipo.'
+                    else 'Para que cobre en la suya, pasale el link para conectarla desde Perfil → Equipo.' end)
+    on conflict do nothing;
+  exception when others then
+    raise warning 'mp_staff: %', sqlerrm;
+  end;
+  return null;
+end $$;
+revoke all on function public.bookings_staff_account_notice() from public, anon, authenticated;
+drop trigger if exists bookings_staff_account_notice on public.bookings;
+create trigger bookings_staff_account_notice after insert on public.bookings
+  for each row execute function public.bookings_staff_account_notice();
+
+-- ---------- «La cuenta activa» es la principal (como en 20261023215124_cobros.sql y siguientes, más is_primary) ----------
+create or replace function public.mp_accounts_sync() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := coalesce(new.provider_id, old.provider_id);
+begin
+  update public.provider_private pp set
+    mp_connected = exists (select 1 from public.mp_accounts a where a.provider_id = pid and a.status = 'active' and a.is_primary),
+    mp_user_id = coalesce((select a.mp_user_id from public.mp_accounts a where a.provider_id = pid and a.status = 'active' and a.is_primary), pp.mp_user_id)
+  where pp.provider_id = pid;
+  return null;
+end $$;
+
+create or replace function public.provider_can_charge(pid bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.mp_accounts a where a.provider_id = pid and a.status = 'active' and a.is_primary
+                 and a.access_token is not null and (a.expires_at is null or a.expires_at > now()))
+$$;
+
+create or replace function public.mp_connection_ok(pid bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.provider_can_charge(pid)
+     and not exists (select 1 from public.mp_accounts a where a.provider_id = pid and a.status = 'active' and a.is_primary and a.last_error is not null)
+$$;
+
+create or replace function public.mp_connect(p_provider bigint, p_mp_user_id text, p_access text, p_refresh text, p_expires_in int,
+                                             p_actor uuid default null)
+returns bigint
+language plpgsql security definer set search_path = public as $$
+declare acct bigint; uidtxt text := nullif(left(btrim(coalesce(p_mp_user_id, '')), 40), ''); last_uid text; act text;
+begin
+  if not exists (select 1 from public.providers where id = p_provider and status <> 'deleted') then raise exception 'not_found'; end if;
+  if coalesce(p_access, '') = '' then raise exception 'bad_token'; end if;
+  if uidtxt is null then raise exception 'bad_account'; end if;
+  -- dos conexiones a la vez de la misma cuenta en dos negocios: una espera a la otra y la segunda ve la primera
+  perform pg_advisory_xact_lock(hashtextextended('tt_mp_user:' || uidtxt, 0));
+  if exists (select 1 from public.mp_accounts a join public.providers p on p.id = a.provider_id
+              where a.mp_user_id = uidtxt and a.provider_id <> p_provider and a.status = 'active' and p.status <> 'deleted') then
+    raise exception 'account_in_use';
+  end if;
+  -- 3d: la cuenta que ya es la secundaria activa de un integrante de este negocio no pasa a ser la principal
+  if exists (select 1 from public.mp_accounts a where a.mp_user_id = uidtxt and a.provider_id = p_provider and a.status = 'active' and not a.is_primary) then
+    raise exception 'account_in_use';
+  end if;
+  -- la última cuenta del negocio (la activa o, si no hay, la más reciente): para saber si es la misma u otra
+  select a.mp_user_id into last_uid from public.mp_accounts a where a.provider_id = p_provider and a.is_primary
+   order by (a.status = 'active') desc, a.connected_at desc, a.id desc limit 1;
+  update public.mp_accounts set status = 'refunds_only', disconnected_at = now()
+   where provider_id = p_provider and status = 'active' and is_primary and mp_user_id is distinct from uidtxt;
+  insert into public.mp_accounts as a (provider_id, mp_user_id, status, access_token, refresh_token, expires_at, connected_at, refreshed_at)
+  values (p_provider, uidtxt, 'active', p_access, p_refresh,
+          case when p_expires_in > 0 then now() + make_interval(secs => p_expires_in) end, now(), now())
+  on conflict (provider_id, mp_user_id) do update set status = 'active', is_primary = true, confirmed_at = null, access_token = excluded.access_token,
+     refresh_token = coalesce(excluded.refresh_token, a.refresh_token), expires_at = excluded.expires_at,
+     connected_at = now(), refreshed_at = now(), disconnected_at = null, purged_at = null, last_error = null
+  returning id into acct;
+  act := case when last_uid is null then 'connect' when last_uid = uidtxt then 'reconnect' else 'change' end;
+  insert into public.mp_account_log (provider_id, mp_account_id, action, actor, detail)
+  values (p_provider, acct, act, p_actor,
+          jsonb_build_object('mp_user_id', uidtxt) || case when act = 'change' then jsonb_build_object('before', last_uid) else '{}'::jsonb end);
+  if act = 'change' then
+    -- el aviso nunca corta la conexión
+    begin
+      insert into public.provider_notices (provider_id, kind, ref, body)
+      values (p_provider, 'mp_linked', 'cuenta-' || acct || '-' || floor(extract(epoch from now()))::bigint,
+              'Se conectó otra cuenta de Mercado Pago a tu negocio: desde ahora las señas se cobran en esa cuenta. '
+              || 'Si no fuiste vos, cambiá tu contraseña y escribinos a contacto@tutiempo.com.ar.')
+      on conflict do nothing;
+    exception when others then
+      raise warning 'mp_linked: %', sqlerrm;
+    end;
+  end if;
+  return acct;
+end $$;
+
+create or replace function public.mp_disconnect() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); n int; acct bigint;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  update public.mp_accounts set status = 'refunds_only', disconnected_at = now() where provider_id = pid and status = 'active' and is_primary
+  returning id into acct;
+  get diagnostics n = row_count;
+  if n = 0 then raise exception 'mp_not_connected'; end if;
+  insert into public.mp_account_log (provider_id, mp_account_id, action, actor) values (pid, acct, 'disconnect', auth.uid());
+  update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+   where provider_id = pid and status = 'hold' and mp_preference_id is null and charge_account_id is null;
+  return public.my_mp_status();
+end $$;
+
+create or replace function public.my_mp_status() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'can_charge', public.provider_can_charge(x.pid),
+    'account', (select a.mp_user_id from public.mp_accounts a where a.provider_id = x.pid and a.status = 'active' and a.is_primary),
+    'expired', exists (select 1 from public.mp_accounts a where a.provider_id = x.pid and a.status = 'active' and a.is_primary and a.expires_at <= now()),
+    -- la renovación falla (todavía cobra): hasta cuándo sirve la llave
+    'error', exists (select 1 from public.mp_accounts a where a.provider_id = x.pid and a.status = 'active' and a.is_primary and a.last_error is not null),
+    'expiring_at', (select a.expires_at from public.mp_accounts a where a.provider_id = x.pid and a.status = 'active' and a.is_primary and a.last_error is not null),
+    -- la que cobraba se cayó (venció o dejó de servir) y no hay otra conectada
+    'lost', not exists (select 1 from public.mp_accounts a where a.provider_id = x.pid and a.status = 'active' and a.is_primary)
+            and coalesce((select a.last_error is not null from public.mp_accounts a where a.provider_id = x.pid and a.status <> 'purged' and a.is_primary
+                           order by a.disconnected_at desc nulls last, a.id desc limit 1), false),
+    'old_accounts', (select count(*) from public.mp_accounts a where a.provider_id = x.pid and a.status = 'refunds_only' and a.is_primary),
+    'future_paid', (select count(*) from public.bookings b where b.provider_id = x.pid and b.status = 'confirmed' and b.source = 'app' and b.charge_account_id is null
+                     and b.starts_at > now() and b.paid_mp > 0),
+    'paying_now', (select count(*) from public.bookings b where b.provider_id = x.pid and b.status = 'hold'
+                    and b.mp_preference_id is not null and b.hold_expires_at > now()),
+    'refunds_pending', (select count(*) from public.refunds r where r.provider_id = x.pid and r.status in ('pending','failed')),
+    -- 3d: las secundarias (la última de cada integrante que no se borró) y si están prendidas
+    'secondary_on', public.secondary_accounts_enabled(),
+    'staff_accounts', (select coalesce(jsonb_agg(y order by y.staff_id), '[]') from (
+      select distinct on (m.staff_id) m.staff_id, s.name as staff_name, a.id, a.mp_user_id as account, a.status,
+             a.confirmed_at is not null as confirmed, public.mp_account_can_charge(a.id) as can_charge,
+             a.last_error is not null as error, a.expires_at,
+             (select count(*) from public.bookings b where b.charge_account_id = a.id and b.status = 'confirmed'
+                and b.starts_at > now() and b.paid_mp > 0) as future_paid
+        from public.mp_assignments m join public.mp_accounts a on a.id = m.mp_account_id
+        join public.provider_staff s on s.id = m.staff_id
+       where m.provider_id = x.pid and a.status <> 'purged'
+       order by m.staff_id, (a.status = 'active') desc, a.connected_at desc, a.id desc) y))
+  from (select public.my_provider() as pid) x where x.pid is not null
+$$;
+
+create or replace function public.mp_account_error(p_account bigint, p_error text, p_expired boolean default false,
+                                                   p_notify boolean default true) returns void
+language plpgsql security definer set search_path = public as $$
+declare a record; drop_now boolean; nm text;
+begin
+  select * into a from public.mp_accounts where id = p_account for update;
+  if a.id is null then return; end if;
+  drop_now := coalesce(p_expired, false) and a.status = 'active';
+  update public.mp_accounts set last_error = left(p_error, 300), refreshing_until = null,
+         status = case when drop_now then 'refunds_only' else status end,
+         disconnected_at = case when drop_now then now() else disconnected_at end
+   where id = a.id;
+  if a.status <> 'active' then return; end if;
+  -- nada de esto frena el registro del error
+  begin
+    if drop_now or a.last_error is distinct from left(p_error, 300) then
+      insert into public.mp_account_log (provider_id, mp_account_id, action, detail)
+      values (a.provider_id, a.id, case when drop_now then 'expired' when p_error like 'No se pudo guardar%' then 'save_failed' else 'error' end,
+              jsonb_build_object('error', left(p_error, 200)));
+    end if;
+    -- 3d: la secundaria de un integrante (sus señas pasan a la principal mientras no la vuelva a conectar)
+    if not a.is_primary then
+      nm := (select s.name from public.mp_assignments m join public.provider_staff s on s.id = m.staff_id where m.mp_account_id = a.id);
+    end if;
+    if coalesce(p_notify, true) and not a.is_primary then
+      insert into public.provider_notices (provider_id, kind, ref, body)
+      values (a.provider_id, 'mp_reconnect',
+              case when drop_now then 'caida-' else 'renovar-' end || a.id || '-' || floor(extract(epoch from a.connected_at))::bigint,
+              case when drop_now
+                   then 'Se cortó la conexión con la cuenta de Mercado Pago de ' || coalesce(nm, 'un integrante')
+                        || ': mientras tanto, sus señas se cobran en tu cuenta. Que la vuelva a conectar desde el link de Perfil → Equipo.'
+                   else 'No pudimos renovar la conexión con la cuenta de Mercado Pago de ' || coalesce(nm, 'un integrante')
+                        || coalesce(' (vence el ' || to_char(a.expires_at at time zone public.provider_tz(a.provider_id), 'DD/MM') || ')', '')
+                        || '. Que la vuelva a conectar desde el link de Perfil → Equipo para seguir cobrando en su cuenta.' end)
+      on conflict do nothing;
+    elsif coalesce(p_notify, true) then
+      insert into public.provider_notices (provider_id, kind, ref, body)
+      values (a.provider_id, 'mp_reconnect',
+              case when drop_now then 'caida-' else 'renovar-' end || a.id || '-' || floor(extract(epoch from a.connected_at))::bigint,
+              case when drop_now
+                   then 'Se cortó la conexión con tu cuenta de Mercado Pago: no podés cobrar señas y nadie puede reservarte online. '
+                        || 'Volvé a conectarla en Perfil → Cobros con Mercado Pago.'
+                   else 'No pudimos renovar la conexión con tu cuenta de Mercado Pago'
+                        || coalesce(' (vence el ' || to_char(a.expires_at at time zone public.provider_tz(a.provider_id), 'DD/MM') || ')', '')
+                        || '. Volvé a conectarla en Perfil → Cobros con Mercado Pago para no dejar de cobrar señas.' end)
+      on conflict do nothing;
+    end if;
+  exception when others then
+    raise warning 'mp_account_error: %', sqlerrm;
+  end;
+end $$;
+
+create or replace function public.confirm_payment(p_booking_ids bigint[], p_payment_id text, p_amount int,
+                                                  p_provider bigint default null, p_account bigint default null,
+                                                  p_fee_mp int default null, p_collector text default null,
+                                                  p_raw jsonb default null, p_status_detail text default null)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare prev record; pay_id bigint; pid bigint;
+begin
+  if coalesce(p_payment_id, '') = '' then raise exception 'bad_payment'; end if;
+  -- el mismo aviso dos veces: no se hace nada (solo se guarda la consulta)
+  select id, outcome into prev from public.payments where mp_payment_id = p_payment_id;
+  if prev.id is not null then
+    perform public.payment_log(prev.id, p_raw);
+    return jsonb_build_object('status', 'already_processed', 'payment', prev.id, 'outcome', prev.outcome);
+  end if;
+  -- pagos confirmados antes del Bloque 1 (quedaron en bookings.mp_payment_id)
+  if exists (select 1 from public.bookings where mp_payment_id = p_payment_id) then
+    return jsonb_build_object('status', 'already_processed');
+  end if;
+  begin
+    return public.confirm_payment_core(p_booking_ids, p_payment_id, p_amount, p_provider, p_account, p_fee_mp, p_collector, p_raw, p_status_detail);
+  exception
+    -- pasajeros: que suban. Dos avisos a la vez chocan en unique_violation y el reintento termina en already_processed.
+    when deadlock_detected or serialization_failure or lock_not_available or query_canceled or unique_violation then
+      raise;
+    when others then
+      -- nunca falla ante un pago aprobado: queda registrado para revisar, con el error
+      pid := coalesce(p_provider, (select min(provider_id) from public.bookings where id = any(coalesce(p_booking_ids, '{}'))));
+      insert into public.payments (mp_payment_id, provider_id, mp_account_id, collector_id, booking_ids, amount, fee_mp, outcome, review_reasons, mp_status_detail)
+      values (p_payment_id, pid, coalesce(p_account, (select id from public.mp_accounts where provider_id = pid and status = 'active' and is_primary)),
+              left(p_collector, 40), coalesce(p_booking_ids, '{}'), greatest(coalesce(p_amount, 0), 0), p_fee_mp, 'review',
+              array['error: ' || left(sqlerrm, 200)], left(p_status_detail, 60))
+      on conflict (mp_payment_id) do nothing
+      returning id into pay_id;
+      perform public.payment_log(pay_id, p_raw);
+      return jsonb_build_object('status', 'review', 'payment', pay_id, 'error', sqlerrm);
+  end;
+end $$;
+
+create or replace function public.confirm_payment_core(p_booking_ids bigint[], p_payment_id text, p_amount int,
+                                                       p_provider bigint, p_account bigint, p_fee_mp int, p_collector text,
+                                                       p_raw jsonb, p_status_detail text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare ids bigint[] := array(select distinct x from unnest(coalesce(p_booking_ids, '{}')) x where x is not null);
+        pid bigint; acct bigint; uid uuid; nm text; due int; fee_exp int; pay_id bigint; r record;
+        left_amt int := greatest(coalesce(p_amount, 0), 0); pay int; fee_part int; mpf_part int; short boolean; why text;
+        mp_pct numeric; cost_exp int; cost_mp int; mp_id text; cur_term text; got_term text; new_term text;
+        reasons text[] := '{}'; ok int := 0; back int := 0; first_ok bigint;
+begin
+  pid := coalesce(p_provider, (select min(provider_id) from public.bookings where id = any(ids)));
+  acct := coalesce(p_account, (select id from public.mp_accounts where provider_id = pid and status = 'active' and is_primary));
+  -- 3d: lo cobró una cuenta que no es la del turno (la secundaria del integrante, o la principal si es null): se confirma
+  -- igual (la plata está en una cuenta del mismo negocio) y queda para revisar
+  if exists (select 1 from public.bookings b where b.id = any(ids) and b.provider_id = pid and b.source = 'app'
+              and (case when b.charge_account_id is not null then acct is distinct from b.charge_account_id
+                        else exists (select 1 from public.mp_accounts a where a.id = acct and not a.is_primary) end)) then
+    reasons := array_append(reasons, 'account_mismatch');
+  end if;
+  -- lo que se debía: seña + comisión + costo de Mercado Pago (D30) de los turnos de ESTE prestador que vinieron en el pago
+  select sum(deposit + client_fee + mp_fee - paid_wallet), sum(client_fee), min(client_id::text)::uuid, min(client_name), max(mp_fee_pct)
+    into due, fee_exp, uid, nm, mp_pct
+    from public.bookings where id = any(ids) and provider_id = pid and source = 'app';
+  due := coalesce(due, 0); fee_exp := coalesce(fee_exp, 0);
+  -- D30: la comisión de Mercado Pago esperada (% del plazo sobre el total) y la que informa (fee_details, mercadopago_fee).
+  -- Solo se compara si al cliente se le sumó un costo de Mercado Pago (% del plazo > 0).
+  if coalesce(mp_pct, 0) > 0 then cost_exp := round(due * mp_pct / 100); end if;
+  select round(sum((f->>'amount')::numeric))::int into cost_mp
+    from jsonb_array_elements(case when jsonb_typeof(p_raw->'fee_details') = 'array' then p_raw->'fee_details' else '[]'::jsonb end) f
+   where f->>'type' = 'mercadopago_fee' and (f->>'amount') ~ '^[0-9]+(\.[0-9]+)?$';
+  -- 4/11 · Bloque 4 (cambia el plazo automático de D30): el plazo lo elige el profesional en Horarios. Si la comisión que
+  -- informa Mercado Pago es la de OTRO plazo de la tabla del admin (con o sin IVA, $2 de margen), ya no se le cambia
+  -- solo: el pago queda para revisar (mp_term_mismatch) y se le avisa cuál parece ser el plazo de su cuenta. Si no es la
+  -- de ningún plazo, D48 (4/12) y D53 (6/12): no va a revisar ni se le avisa al profesional; queda el costo real en
+  -- payments.mp_cost. Con todos los % en 0 no se detecta nada.
+  if cost_mp is not null and due > 0 and pid is not null then
+    cur_term := coalesce((select payout_term from public.provider_settings where provider_id = pid), 'instant');
+    got_term := public.mp_term_match(due, cost_mp, cur_term);
+    if got_term is not null and got_term <> cur_term then
+      new_term := got_term;
+      reasons := array_append(reasons, 'mp_term_mismatch');
+    end if;                                      -- D48/D53: otro costo sin plazo que coincida, sin aviso
+  end if;
+  if exists (select 1 from unnest(ids) x where not exists (select 1 from public.bookings b where b.id = x and b.provider_id = pid and b.source = 'app')) then
+    reasons := array_append(reasons, 'other_provider');      -- turnos de otro prestador o que no existen: no se tocan
+  end if;
+  -- comisión: la que informa Mercado Pago tiene que ser la calculada por la base
+  if fee_exp > 0 and p_fee_mp is null then reasons := array_append(reasons, 'fee_missing');
+  elsif p_fee_mp is not null and p_fee_mp <> fee_exp then reasons := array_append(reasons, 'fee_mismatch'); end if;
+  short := left_amt < due;                       -- D16: llegó menos → no se confirma nada y se devuelve todo
+  if left_amt > due and due > 0 then reasons := array_append(reasons, 'amount_over'); end if;   -- D16: llegó más → se confirma y la diferencia se revisa
+
+  insert into public.payments (mp_payment_id, provider_id, mp_account_id, collector_id, client_id, booking_ids, amount, fee_expected, fee_mp,
+                               mp_status_detail, mp_cost, mp_cost_expected)
+  values (p_payment_id, pid, acct, left(p_collector, 40), uid, ids, left_amt, fee_exp, p_fee_mp, left(p_status_detail, 60), cost_mp, cost_exp)
+  returning id into pay_id;
+  perform public.payment_log(pay_id, p_raw);
+
+  for r in select * from public.bookings where id = any(ids) and provider_id = pid and source = 'app' order by starts_at for update loop
+    pay := least(left_amt, r.deposit + r.client_fee + r.mp_fee - r.paid_wallet); left_amt := left_amt - pay;
+    fee_part := least(pay, r.client_fee);
+    mpf_part := least(pay - fee_part, r.mp_fee);   -- D30: lo que se sumó por Mercado Pago (no es del prestador ni de TuTiempo)
+    why := null;
+    if short then
+      why := 'amount_short';
+    elsif r.status not in ('hold', 'expired') or r.payment_id is not null then
+      why := 'booking_unavailable';             -- cancelado (por el prestador, un bloqueo, una baja) o ya pagado por otro pago
+    elsif r.starts_at <= now() then
+      why := 'booking_past';                    -- D29: el pago llegó cuando el turno ya había empezado: se devuelve
+    elsif not public.provider_is_active(r.provider_id) then
+      why := 'provider_suspended';              -- D43 (10/11): el profesional no está activo (suspendido): se devuelve
+    else
+      begin
+        update public.bookings set status = 'confirmed', hold_expires_at = null, payment_id = pay_id,
+               paid_mp = pay - fee_part - mpf_part, app_fee = fee_part, paid_mp_fee = mpf_part
+         where id = r.id;
+        ok := ok + 1; first_ok := coalesce(first_ok, r.id);
+      exception when exclusion_violation then
+        why := 'slot_taken';                     -- el hold venció y otro tomó el horario
+      end;
+    end if;
+    insert into public.payment_bookings (payment_id, booking_id, amount, fee, result, reason)
+    values (pay_id, r.id, pay, fee_part, case when why is null then 'confirmed' else 'refund' end, why);
+    if why is not null and pay > 0 then
+      if r.status in ('hold', 'expired') and r.payment_id is null then
+        -- lo canceló el sistema, no el prestador: 'expired' con lo cobrado (el cliente ve que se le devuelve y por qué)
+        update public.bookings set status = 'expired', hold_expires_at = null, payment_id = pay_id,
+               paid_mp = pay - fee_part - mpf_part, app_fee = fee_part, paid_mp_fee = mpf_part
+         where id = r.id;
+      end if;
+      perform public.refund_request(r.id, pay_id, pay, why);
+      back := back + 1;
+    end if;
+  end loop;
+  -- nada de este prestador en el pago: se devuelve todo lo cobrado (sin turno)
+  if not exists (select 1 from public.payment_bookings where payment_id = pay_id) and left_amt > 0 then
+    perform public.refund_request(null, pay_id, left_amt, 'unknown_booking');
+    left_amt := 0;
+  end if;
+
+  update public.payments set
+    outcome = case when cardinality(reasons) > 0 then 'review' when ok > 0 and back = 0 then 'confirmed' when ok > 0 then 'partial' else 'refund' end,
+    review_reasons = reasons, updated_at = now()
+   where id = pay_id;
+  -- 4/11: el plazo que parece tener su cuenta NO se cambia solo: se le avisa (con los dos plazos) para que lo revise
+  if new_term is not null then
+    select mp_payment_id into mp_id from public.payments where id = pay_id;
+    insert into public.provider_notices (provider_id, kind, ref, body)
+    values (pid, 'mp_term', left('plazo-' || new_term || '-' || mp_id, 40),
+            'Mercado Pago te cobró la comisión de acreditar ' || public.term_txt(new_term) || ' (' || public.money_txt(cost_mp) ||
+            ') y en Horarios tenés elegido ' || public.term_txt(cur_term) || ' (pago n° ' || mp_id || '). Si tu cuenta de ' ||
+            'Mercado Pago acredita ' || public.term_txt(new_term) || ', cambiá el plazo en Horarios: así tus clientes pagan lo que corresponde.')
+    on conflict (provider_id, kind, ref) do nothing;
+  end if;
+  if ok > 0 then
+    if uid is not null then perform public.link_client(pid, uid, nm); end if;
+    perform public.notify_booking(first_ok, 'conf');
+  end if;
+  return jsonb_build_object('status', 'processed', 'payment', pay_id, 'confirmed', ok, 'refunded', back, 'review', reasons, 'extra', left_amt);
+end $$;
+
+create or replace function public.checkout_open(p_booking_ids bigint[], p_account bigint) returns text
+language plpgsql security definer set search_path = public as $$
+declare tok text := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
+        pid bigint; n int;
+begin
+  select min(provider_id), count(*) into pid, n from public.bookings
+   where id = any(coalesce(p_booking_ids, '{}')) and source = 'app' and status = 'hold';
+  if n = 0 or n <> cardinality(p_booking_ids) or n > 4
+     or (select count(distinct provider_id) from public.bookings where id = any(p_booking_ids)) <> 1 then
+    raise exception 'bad_checkout';
+  end if;
+  -- 3d: una sola cuenta por cobro, y la de los turnos (la principal si charge_account_id es null). Sin cuenta (p_account
+  -- null, como los cobros de antes del Paso 1), mp-reconcile pregunta a todas las del negocio
+  if (select count(distinct coalesce(charge_account_id, 0)) from public.bookings where id = any(p_booking_ids)) <> 1
+     or (p_account is not null
+         and coalesce((select min(charge_account_id) from public.bookings where id = any(p_booking_ids)),
+                      (select id from public.mp_accounts where provider_id = pid and status = 'active' and is_primary)) is distinct from p_account) then
+    raise exception 'bad_checkout';
+  end if;
+  insert into public.mp_checkouts (token_hash, booking_ids, provider_id, mp_account_id)
+  values (public.checkout_hash(tok), p_booking_ids, pid, (select id from public.mp_accounts where id = p_account and provider_id = pid));
+  return tok;
+end $$;
+
+create or replace function public.refund_request(p_booking bigint, p_payment bigint, p_amount int, p_reason text) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare b record; pay_id bigint := p_payment; mpid text; acct bigint; pid bigint; rid bigint;
+begin
+  if coalesce(p_amount, 0) <= 0 then return null; end if;
+  if p_booking is not null then
+    select * into b from public.bookings where id = p_booking;
+    pay_id := coalesce(pay_id, b.payment_id);
+    pid := b.provider_id;
+  end if;
+  if pay_id is not null then
+    select mp_payment_id, mp_account_id, coalesce(pid, provider_id) into mpid, acct, pid from public.payments where id = pay_id;
+  elsif b.id is not null then
+    mpid := coalesce(b.mp_payment_id, (select x.mp_payment_id from public.bookings x
+                                        where b.series_id is not null and x.series_id = b.series_id and x.mp_payment_id is not null
+                                        order by x.starts_at limit 1));
+    -- la llave de antes del Bloque 1 es la que cobró esos turnos; si no está, la activa
+    acct := (select a.id from public.mp_accounts a where a.provider_id = b.provider_id and a.status <> 'purged' and a.is_primary
+             order by a.legacy desc, (a.status = 'active') desc, a.connected_at desc limit 1);
+  end if;
+  insert into public.refunds (payment_id, booking_id, provider_id, mp_payment_id, mp_account_id, amount, reason, status, last_error)
+  values (pay_id, p_booking, pid, mpid, acct, p_amount, p_reason,
+          case when mpid is null then 'failed' else 'pending' end,
+          case when mpid is null then 'No hay un pago de Mercado Pago ligado a este turno' end)
+  returning id into rid;
+  if p_booking is not null then
+    update public.bookings set refund_pending = refund_pending + p_amount where id = p_booking;
+  end if;
+  return rid;
+end $$;
+
+create or replace function public.admin_review() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'forbidden'; end if;
+  return jsonb_build_object(
+    'refunds', (select coalesce(jsonb_agg(x order by x.failed desc, x.created_at), '[]') from (
+      select r.id, r.amount, r.reason, r.status, r.attempts, r.last_error, r.last_attempt_at, r.next_attempt_at, r.created_at,
+             r.mp_payment_id, (r.status = 'failed') as failed, p.name as provider_name, b.client_name, b.starts_at
+      from public.refunds r left join public.providers p on p.id = r.provider_id left join public.bookings b on b.id = r.booking_id
+      where r.status = 'failed' or (r.status = 'pending' and r.attempts > 0)
+      order by r.created_at limit 200) x),
+    'payments', (select coalesce(jsonb_agg(x order by x.created_at), '[]') from (
+      select pm.id, pm.mp_payment_id, pm.amount, pm.fee_expected, pm.fee_mp, pm.mp_status, pm.review_reasons, pm.created_at,
+             pm.mp_cost, pm.mp_cost_expected,
+             pm.collector_id, (pm.mp_account_id is not null) as refundable_from_app, public.payment_reprocessable(pm.id) as reprocessable,
+             -- lo que falta devolver: lo cobrado que no respalda un turno que sigue en pie, menos lo ya devuelto o pedido
+             greatest(pm.amount
+                      - coalesce((select sum(pb.amount) from public.payment_bookings pb join public.bookings b on b.id = pb.booking_id
+                                  where pb.payment_id = pm.id and pb.result = 'confirmed'
+                                    and b.status in ('confirmed','done','no_show','cancelled_client')), 0)
+                      - coalesce((select sum(r.amount) from public.refunds r where r.payment_id = pm.id and r.status <> 'cancelled'), 0), 0) as refundable,
+             p.name as provider_name, (select min(b.client_name) from public.bookings b where b.payment_id = pm.id) as client_name
+      from public.payments pm left join public.providers p on p.id = pm.provider_id
+      where pm.outcome = 'review' and pm.review_resolved_at is null
+      order by pm.created_at limit 200) x),
+    -- cuentas que hoy no pueden cobrar o devolver por un error de su llave: las que cobran, y las de solo devoluciones
+    -- que todavía tienen devoluciones pendientes
+    'accounts', (select coalesce(jsonb_agg(x order by x.error_at), '[]') from (
+      select a.id, a.mp_user_id, a.status, a.last_error, coalesce(a.last_error_at, a.connected_at) as error_at, p.name as provider_name,
+             (select count(*) from public.refunds r where r.mp_account_id = a.id and r.status in ('pending','failed')) as refunds_pending,
+             -- Etapa 1 · R-T2: la que cobraba se cayó y el negocio no conectó otra (hoy no puede cobrar señas)
+             (a.is_primary and a.status <> 'active' and p.status = 'active' and not exists (select 1 from public.mp_accounts c where c.provider_id = a.provider_id and c.status = 'active' and c.is_primary)) as lost,
+             a.expires_at
+      from public.mp_accounts a join public.providers p on p.id = a.provider_id
+      where a.last_error is not null and a.status <> 'purged'
+        and (a.status = 'active' or exists (select 1 from public.refunds r where r.mp_account_id = a.id and r.status in ('pending','failed'))
+             or (p.status = 'active' and a.is_primary
+                 and not exists (select 1 from public.mp_accounts c where c.provider_id = a.provider_id and c.status = 'active' and c.is_primary)
+                 and a.id = (select c.id from public.mp_accounts c where c.provider_id = a.provider_id and c.status <> 'purged' and c.is_primary
+                              order by c.disconnected_at desc nulls last, c.id desc limit 1)))
+      order by coalesce(a.last_error_at, a.connected_at) limit 200) x),
+    -- los descartados de los últimos 30 días (el detalle de cada uno, con su diagnóstico)
+    'webhook_events', (select coalesce(jsonb_agg(x order by x.last_at desc), '[]') from (
+      select e.id, e.mp_payment_id, e.reason, e.detail, e.diag, e.hits, e.created_at, e.last_at, p.name as provider_name
+      from public.mp_webhook_events e left join public.providers p on p.id = e.provider_id
+      where e.last_at > now() - interval '30 days'
+      order by e.last_at desc limit 200) x),
+    -- y agrupados por motivo: cuántos avisos (hits), en cuántos registros y el último
+    'webhook_groups', (select coalesce(jsonb_agg(x order by x.last_at desc), '[]') from (
+      select e.reason, sum(e.hits) as hits, count(*) as rows, max(e.last_at) as last_at
+      from public.mp_webhook_events e
+      where e.last_at > now() - interval '30 days'
+      group by e.reason) x),
+    -- avisos rechazados antes de procesar (casi siempre, Mercado Pago mal configurado) y pagos sin aviso, últimos 7 días.
+    -- 'active': hay un rechazo sin una firma válida después (del mismo prestador): el aviso sigue hasta que vuelvan a validar.
+    'webhook_alert', (select jsonb_build_object(
+        'rejected', coalesce(sum(e.hits) filter (where e.reason in ('bad_signature','stale_signature','no_signature','bad_request','config_error','ipn_ignored')), 0),
+        'rejected_last', max(e.last_at) filter (where e.reason in ('bad_signature','stale_signature','no_signature','bad_request','config_error','ipn_ignored')),
+        'rejected_reason', (select e2.reason from public.mp_webhook_events e2
+                             where e2.last_at > now() - interval '7 days'
+                               and e2.reason in ('bad_signature','stale_signature','no_signature','bad_request','config_error','ipn_ignored')
+                             order by e2.last_at desc limit 1),
+        'active', coalesce(bool_or(public.mp_webhook_rejected_open(e.provider_id, e.last_at))
+                             filter (where e.reason in ('bad_signature','stale_signature','no_signature','bad_request','config_error','ipn_ignored')), false),
+        'last_ok', (select max(s.last_ok_at) from public.mp_webhook_status s),
+        'recovered', count(*) filter (where e.reason = 'recovered'),
+        'recovered_last', max(e.last_at) filter (where e.reason = 'recovered'))
+      from public.mp_webhook_events e where e.last_at > now() - interval '7 days'));
+end $$;
+
+create or replace function public.staff_set_active(p_staff bigint, p_active boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); s record; lst jsonb;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into s from public.provider_staff where id = p_staff and provider_id = pid for update;
+  if s.id is null then raise exception 'not_found'; end if;
+  if not coalesce(p_active, false) and s.active then
+    -- 3d: con turnos pagados a futuro en su cuenta (aunque los atienda otra persona, F2-5): una devolución sale de esa cuenta
+    if exists (select 1 from public.bookings b join public.mp_assignments m on m.mp_account_id = b.charge_account_id
+                where m.staff_id = s.id and b.status = 'confirmed' and b.starts_at > now() and b.paid_mp > 0) then
+      raise exception 'staff_has_paid_bookings';
+    end if;
+    lst := public.staff_future_bookings(s.id);
+    if jsonb_array_length(lst) > 0 then
+      raise exception 'staff_has_bookings' using detail = lst::text;   -- D68 (8): primero reasignar o cancelar
+    end if;
+    if not exists (select 1 from public.provider_staff where provider_id = pid and active and id <> s.id) then
+      raise exception 'last_staff';                                    -- D68 (9): alguien tiene que atender
+    end if;
+    update public.provider_staff set active = false where id = s.id;
+    if public.staff_service_orphan(pid) then raise exception 'service_without_staff'; end if;
+  elsif coalesce(p_active, false) and not s.active then
+    if (select count(*) from public.provider_staff where provider_id = pid and active) >= 20 then raise exception 'too_many_staff'; end if;
+    if exists (select 1 from public.provider_staff where provider_id = pid and active and lower(btrim(name)) = lower(btrim(s.name))) then
+      raise exception 'name_taken';
+    end if;
+    update public.provider_staff set active = true where id = s.id;
+  end if;
+  return jsonb_build_object('id', s.id, 'active', coalesce(p_active, false));
+end $$;
+
+-- ---------- La secundaria de un integrante ----------
+-- ¿Se puede pedir el link para que un integrante conecte su cuenta? null si sí; si no, el motivo (lo llama mp-oauth)
+create or replace function public.mp_staff_link_check(p_provider bigint, p_staff bigint) returns text
+language sql stable security definer set search_path = public as $$
+  select case
+    when not public.secondary_accounts_enabled() then 'secondary_off'
+    when not exists (select 1 from public.provider_staff s where s.id = p_staff and s.provider_id = p_provider and s.active) then 'bad_staff'
+    when exists (select 1 from public.provider_staff s where s.id = p_staff and s.is_default) then 'staff_is_owner'
+    when not public.provider_can_charge(p_provider) then 'mp_not_connected'   -- primero la principal
+  end
+$$;
+revoke all on function public.mp_staff_link_check(bigint, bigint) from public, anon, authenticated;
+grant execute on function public.mp_staff_link_check(bigint, bigint) to service_role;
+
+-- La guarda la vuelta del OAuth del integrante (mp-oauth, con la clave del servidor). Queda sin confirmar, salvo que sea
+-- la misma cuenta que ya tenía confirmada (volver a conectarla no pide confirmar de nuevo).
+create or replace function public.mp_connect_staff(p_provider bigint, p_staff bigint, p_mp_user_id text, p_access text, p_refresh text,
+                                                   p_expires_in int, p_actor uuid default null) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare acct bigint; uidtxt text := nullif(left(btrim(coalesce(p_mp_user_id, '')), 40), ''); why text; prev record; nm text; act text;
+begin
+  if not exists (select 1 from public.providers where id = p_provider and status <> 'deleted') then raise exception 'not_found'; end if;
+  why := public.mp_staff_link_check(p_provider, p_staff);
+  if why is not null then raise exception '%', why; end if;
+  if coalesce(p_access, '') = '' then raise exception 'bad_token'; end if;
+  if uidtxt is null then raise exception 'bad_account'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('tt_mp_user:' || uidtxt, 0));
+  perform pg_advisory_xact_lock(hashtextextended('tt_mp_staff:' || p_staff, 0));
+  -- una cuenta cobra en un solo lugar: ni en otro negocio, ni como la principal o la de otro integrante de este
+  if exists (select 1 from public.mp_accounts a join public.providers p on p.id = a.provider_id
+              where a.mp_user_id = uidtxt and a.status = 'active' and p.status <> 'deleted'
+                and (a.provider_id <> p_provider or a.is_primary
+                     or not exists (select 1 from public.mp_assignments m where m.mp_account_id = a.id and m.staff_id = p_staff))) then
+    raise exception 'account_in_use';
+  end if;
+  select a.* into prev from public.mp_assignments m join public.mp_accounts a on a.id = m.mp_account_id
+   where m.staff_id = p_staff and a.status = 'active' and not a.is_primary order by a.connected_at desc limit 1;
+  -- otra cuenta del mismo integrante: la anterior queda para devoluciones y consultas
+  update public.mp_accounts a set status = 'refunds_only', disconnected_at = now()
+    from public.mp_assignments m
+   where m.mp_account_id = a.id and m.staff_id = p_staff and a.status = 'active' and not a.is_primary and a.mp_user_id is distinct from uidtxt;
+  insert into public.mp_accounts as a (provider_id, mp_user_id, status, is_primary, access_token, refresh_token, expires_at, connected_at, refreshed_at)
+  values (p_provider, uidtxt, 'active', false, p_access, p_refresh,
+          case when p_expires_in > 0 then now() + make_interval(secs => p_expires_in) end, now(), now())
+  on conflict (provider_id, mp_user_id) do update set status = 'active', is_primary = false,
+     confirmed_at = case when a.status = 'active' and not a.is_primary then a.confirmed_at end,
+     confirmed_by = case when a.status = 'active' and not a.is_primary then a.confirmed_by end,
+     access_token = excluded.access_token, refresh_token = coalesce(excluded.refresh_token, a.refresh_token),
+     expires_at = excluded.expires_at, connected_at = now(), refreshed_at = now(), disconnected_at = null, purged_at = null, last_error = null
+  returning id into acct;
+  insert into public.mp_assignments (mp_account_id, staff_id, provider_id) values (acct, p_staff, p_provider)
+  on conflict (mp_account_id) do update set staff_id = excluded.staff_id;
+  act := case when prev.id = acct then 'staff_reconnect' else 'staff_connect' end;
+  insert into public.mp_account_log (provider_id, mp_account_id, action, actor, detail)
+  values (p_provider, acct, act, p_actor, jsonb_build_object('mp_user_id', uidtxt, 'staff_id', p_staff)
+          || case when prev.id is not null and prev.id <> acct then jsonb_build_object('before', prev.mp_user_id) else '{}'::jsonb end);
+  if (select confirmed_at from public.mp_accounts where id = acct) is null then
+    select name into nm from public.provider_staff where id = p_staff;
+    begin
+      insert into public.provider_notices (provider_id, kind, ref, body)
+      values (p_provider, 'mp_staff', 'conecto-' || acct || '-' || floor(extract(epoch from now()))::bigint,
+              nm || ' conectó su cuenta de Mercado Pago. Confirmala en Perfil → Equipo para que sus señas se cobren ahí; '
+              || 'hasta entonces se cobran en tu cuenta. Si no fue ' || nm || ', no la confirmes y escribinos a contacto@tutiempo.com.ar.')
+      on conflict do nothing;
+    exception when others then
+      raise warning 'mp_staff: %', sqlerrm;
+    end;
+  end if;
+  return acct;
+end $$;
+revoke all on function public.mp_connect_staff(bigint, bigint, text, text, text, int, uuid) from public, anon, authenticated;
+grant execute on function public.mp_connect_staff(bigint, bigint, text, text, text, int, uuid) to service_role;
+
+-- La dueña confirma la secundaria de un integrante (F2-10 b): recién ahí cobra
+create or replace function public.mp_confirm(p_account bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); a record;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into a from public.mp_accounts where id = p_account and provider_id = pid and not is_primary for update;
+  if a.id is null then raise exception 'not_found'; end if;
+  if a.status <> 'active' then raise exception 'mp_not_connected'; end if;
+  if not public.secondary_accounts_enabled() then raise exception 'secondary_off'; end if;
+  if a.confirmed_at is null then
+    update public.mp_accounts set confirmed_at = now(), confirmed_by = auth.uid() where id = a.id;
+    insert into public.mp_account_log (provider_id, mp_account_id, action, actor, detail)
+    values (pid, a.id, 'staff_confirm', auth.uid(),
+            jsonb_build_object('staff_id', (select staff_id from public.mp_assignments where mp_account_id = a.id)));
+  end if;
+  return public.my_mp_status();
+end $$;
+
+-- La dueña desconecta la secundaria de un integrante (no con turnos pagados a futuro en esa cuenta)
+create or replace function public.mp_staff_disconnect(p_account bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); a record;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into a from public.mp_accounts where id = p_account and provider_id = pid and not is_primary for update;
+  if a.id is null then raise exception 'not_found'; end if;
+  if a.status <> 'active' then raise exception 'mp_not_connected'; end if;
+  if exists (select 1 from public.bookings b where b.charge_account_id = a.id and b.status = 'confirmed'
+              and b.starts_at > now() and b.paid_mp > 0) then
+    raise exception 'account_has_paid_bookings';
+  end if;
+  update public.mp_accounts set status = 'refunds_only', disconnected_at = now() where id = a.id;
+  insert into public.mp_account_log (provider_id, mp_account_id, action, actor, detail)
+  values (pid, a.id, 'staff_disconnect', auth.uid(),
+          jsonb_build_object('staff_id', (select staff_id from public.mp_assignments where mp_account_id = a.id)));
+  -- las reservas que todavía no abrieron el cobro en esa cuenta vencen (como al desconectar la principal)
+  update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+   where charge_account_id = a.id and status = 'hold' and mp_preference_id is null;
+  return public.my_mp_status();
+end $$;
+revoke execute on function public.mp_confirm(bigint), public.mp_staff_disconnect(bigint) from public, anon;
+grant execute on function public.mp_confirm(bigint), public.mp_staff_disconnect(bigint) to authenticated;
+

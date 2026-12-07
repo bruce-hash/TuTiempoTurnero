@@ -46,6 +46,10 @@ registerClick("bellGo", (ev, el, act) => {
       S.aday = el.dataset.d;
       S.awk = null;
     }
+  } else if (el.dataset.to === "equipo") {
+    // 3d: Perfil → Equipo
+    setBtab("perfil");
+    S.perfVer = "equipo";
   } else {
     // el plazo de Mercado Pago (9/11: se elige en Perfil → Cobros con Mercado Pago) y los demás avisos, a Perfil
     setBtab("perfil");

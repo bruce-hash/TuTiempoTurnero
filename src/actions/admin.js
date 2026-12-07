@@ -405,6 +405,46 @@ registerClick("admStamps", (ev, el, act) => {
   S.stampsOn = on;
   done();
 });
+// 3d (D58): Mercado Pago de cada integrante, para toda la plataforma
+registerClick("admSecondary", (ev, el) => {
+  const on = S.secondaryOn !== true;
+  const done = () => {
+    toast(on ? "Listo: cada integrante puede conectar su Mercado Pago." : "Listo: los turnos nuevos se cobran en la cuenta de la dueña.");
+    render();
+  };
+  if (LIVE) {
+    el.disabled = true;
+    api.m
+      .adminSetSecondary(on)
+      .then(() => api.requireDni())
+      .then(done)
+      .catch(() => {
+        el.disabled = false;
+      });
+    return;
+  }
+  S.secondaryOn = on;
+  done();
+});
+// D62 (S04): tope de reservas sin pagar de cuentas nuevas por negocio
+registerSubmit("fNewHolds", (ev) => {
+  const max = Number($("#nhMax").value);
+  const days = Number($("#nhDays").value);
+  if (!Number.isInteger(max) || max < 1 || max > 50 || !Number.isInteger(days) || days < 0 || days > 90) {
+    $("#nherr").textContent = "El tope va de 1 a 50 y los días, de 0 a 90.";
+    return;
+  }
+  const done = () => {
+    S.newHolds = { max, days };
+    toast(days ? `Listo: hasta ${max} reserva${max > 1 ? "s" : ""} sin pagar de cuentas nuevas por negocio.` : "Listo: sin tope para las cuentas nuevas.");
+    render();
+  };
+  if (LIVE) {
+    api.m.adminSetNewHolds(max, days).then(done).catch(() => {});
+    return;
+  }
+  done();
+});
 // dirección del sitio (H24): solo en vivo; https:// y el dominio, nada más (la base vuelve a validarla)
 registerSubmit("fSite", (ev) => {
   const url = siteUrl($("#admSite").value);

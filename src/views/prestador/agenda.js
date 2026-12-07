@@ -194,7 +194,7 @@ export function vBAgendaT() {
       const topPx = (start - top) * pxPerMin;
       const heightPx = Math.max(item.dur * pxPerMin, 30);
       return `<button class="ev ${kindClass(item)} ${outOfHours(item, rngs) ? "outh" : ""} ${item.status === "done" ? "done" : ""} ${item.status === "noshow" ? "ns" : ""} ${String(S.sel) === String(item.id) ? "sel" : ""} ${col ? "c2" : ""}" style="top:${topPx}px;height:${heightPx}px" data-sel="${item.id}">
-      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}${outOfHours(item, rngs) ? '<span class="ev-out">Fuera de horario</span>' : ""}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}${team && filter == null ? `<span class="ev-st">${esc(laneOf(ME(), item) == null ? "Todo el negocio" : staffName(ME(), laneOf(ME(), item)))}</span>` : ""}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
+      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}${outOfHours(item, rngs) ? '<span class="ev-out">Fuera de horario</span>' : ""}${item.hold ? '<span class="ev-out ev-pay">En pago</span>' : ""}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}${team && filter == null ? `<span class="ev-st">${esc(laneOf(ME(), item) == null ? "Todo el negocio" : staffName(ME(), laneOf(ME(), item)))}</span>` : ""}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
       <span class="ev-ic">${item.att ? "✓" : ""}${item.late ? ic("horarios") : ""}${item.status === "done" ? ic("ok") : ""}${item.status === "noshow" ? "✕" : ""}${item.disc ? "%" : ""}</span></button>`;
     })
     .join("");
@@ -288,6 +288,16 @@ function reassignBox(item, isBooking) {
     .map((st) => `<option value="${st.id}">${esc(st.name)}</option>`)
     .join("")}</select><p class="note" style="text-align:left;margin:6px 0 8px">El horario no cambia.${item.src === "app" ? " Al cliente le avisamos con quién es ahora." : ""}</p><div class="bacts"><button type="button" class="btn btn-ghost" data-act="reasClose">Volver</button><button type="button" class="btn btn-pri" data-act="bReassign" data-id="${item.id}">Pasar el turno</button></div><div class="err" id="raerr"></div></div>`;
 }
+// 3d (D49): la seña se cobró en la cuenta de un integrante (con «Cualquiera» o tras pasárselo a otra persona, quien
+// atiende y la cuenta que cobró pueden no coincidir; una devolución sale de esa cuenta)
+function chargeLine(item) {
+  if (!item.chargeAcc || !(item.paid > 0)) {
+    return "";
+  }
+  const acc = ((S.mpSt && S.mpSt.staff_accounts) || []).find((row) => row.id == item.chargeAcc);
+  const who = acc ? acc.staff_name : (staffById(ME(), item.staff) || {}).name;
+  return `<p class="note" style="text-align:left;margin:6px 0 0">${ic("mp")} La seña se cobró en la cuenta de Mercado Pago de ${esc(who || "un integrante")}.</p>`;
+}
 function detailCard(item) {
   const isBooking = typeof item.id == "number";
   const stats = item.cliente ? cli(item.cliente) : null;
@@ -302,7 +312,7 @@ function detailCard(item) {
   return `<div class="panel detail"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><div><b style="font-size:17px">${esc(item.time)} · ${esc(item.cliente || "Horario bloqueado")}</b><div class="hint">${isDayBlock(item) ? `${ic("descanso")} ${esc(item.svc.replace(/^🏖️\s*/, ""))}` : esc(item.svc || "")}${(item.addons || []).length ? " + " + (item.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""}</div></div><button class="xbtn" data-act="selClose" aria-label="Cerrar">✕</button></div>
    <div class="chips" style="justify-content:flex-start;margin-top:8px"><span class="chip gray">${origin}</span>${staffChip(item)}${outOfHours(item) ? `<span class="chip warnc">${ic("horarios")} Fuera de horario</span>` : ""}${item.cliente && item.type !== "block" && item.type !== "walk" ? relBadge(item.cliente) : ""}${item.type === "local" && item.status === "confirmed" ? '<span class="chip ok">✓ Confirmado</span>' : ""}${item.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : item.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio de sellos (gratis)</span>` : ""}${item.late ? `<span class="chip">${ic("horarios")} Llega ${item.late} min tarde</span>` : ""}${item.disc ? `<span class="chip ok">Happy hour −${item.disc}%</span>` : ""}</div>
    ${intakeDetail(item)}
-   ${reassignBox(item, isBooking)}
+   ${chargeLine(item)}${reassignBox(item, isBooking)}
    ${stats && item.type !== "block" && item.type !== "walk" ? `<p class="note" style="text-align:left;margin:8px 0 0">Historial: ${stats.v} turno${stats.v === 1 ? "" : "s"} · ${stats.n} falta${stats.n === 1 ? "" : "s"}</p>` : ""}
    ${item.cliente && store.CLIENTS[item.cliente] && item.type !== "block" && item.type !== "walk" ? `<button class="lnk" style="font-size:13px;margin-top:6px" data-cli="${esc(item.cliente)}">Ver cliente →</button>` : ""}
    ${item.price ? `<div class="sum" style="margin-top:10px"><div><span>Precio</span><span>${money(item.price)}</span></div><div><span>Seña pagada (Mercado Pago)</span><span>${money(item.paid || 0)}</span></div>${item.price > (item.paid || 0) ? `<div class="tot"><span>A cobrar en el local${item.pay === "cash" ? " (efectivo)" : item.src === "app" ? " (Mercado Pago)" : ""}</span><span>${money(item.price - (item.paid || 0))}</span></div>` : ""}</div>` : ""}

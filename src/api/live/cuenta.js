@@ -232,9 +232,11 @@ export const liveCuenta = {
   // Bloque D (D26): "Exigir DNI para aprobar prestadores" (si no se puede leer, se exige, como hasta ahora)
   // C29: y si las tarjetas de sellos están encendidas en TuTiempo (si no se puede leer, encendidas, como hasta ahora)
   async requireDni() {
-    const row = await call(sb.from("app_settings").select("require_dni,stamps_on").maybeSingle()).catch(() => null);
+    const row = await call(sb.from("app_settings").select("require_dni,stamps_on,secondary_accounts_on").maybeSingle()).catch(() => null);
     S.requireDni = !row || row.require_dni !== false;
     S.stampsOn = !row || row.stamps_on !== false;
+    // 3d (D58): las cuentas de Mercado Pago de los integrantes (apagadas hasta el cobro real de prueba)
+    S.secondaryOn = !!row && row.secondary_accounts_on === true;
     return S.requireDni;
   },
   // D34: comisión de TuTiempo (% del precio del turno) y % de Mercado Pago por plazo (app_settings, lo puede leer cualquiera)

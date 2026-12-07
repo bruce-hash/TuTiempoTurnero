@@ -14,7 +14,12 @@ import { ic } from "../../ui/iconos.js";
 const asksDni = (prov) => dniRequired() || !!prov.dni || prov.dniPhotos.front || prov.dniPhotos.back;
 const dniLine = (prov) => {
   const photo = (side, label) => `${label} ${prov.dniPhotos[side] ? "✓" : "falta"}`;
-  return `DNI ${prov.dni ? esc(prov.dni) : "sin cargar"} · ${photo("front", "Frente")} · ${photo("back", "Dorso")}`;
+  // D63: el mismo número en otra alta (pendiente o aprobada): se resuelve antes de aprobar
+  const dups = (S.admDniDups && S.admDniDups[prov.id]) || [];
+  const dupNote = dups.length
+    ? ` · <b>Este DNI ya está en otra alta${dups.some((other) => other.status === "pending") ? " pendiente" : ""}: ${dups.map((other) => esc(other.name)).join(", ")}</b>`
+    : "";
+  return `DNI ${prov.dni ? esc(prov.dni) : "sin cargar"} · ${photo("front", "Frente")} · ${photo("back", "Dorso")}${dupNote}`;
 };
 
 // niveles de actividad: [nombre, detalle, condición sobre los servicios de los últimos 30 días]

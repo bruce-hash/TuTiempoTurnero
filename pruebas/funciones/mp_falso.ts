@@ -21,7 +21,7 @@ export function mpFalso() {
   const codigos = new Map<string, string>();          // código de OAuth → id de usuario
   const pagos = new Map<string, Pago>();
   const devoluciones: { pago: string; monto: number; llave: string; clave: string; id: string }[] = [];
-  const preferencias: { llave: string; body: any }[] = [];
+  const preferencias: { llave: string; body: any; clave?: string }[] = [];
   const busquedas: string[] = [];                     // external_reference de cada búsqueda (mp-reconcile)
   const estado = { busquedaRota: false };
   const fallas: { status: number; message: string }[] = [];   // próximas devoluciones que fallan
@@ -55,7 +55,7 @@ export function mpFalso() {
     }
     if (url.pathname === "/checkout/preferences" && req.method === "POST") {
       if (!cuentas.has(llave(req))) return json({ message: "unauthorized" }, 401);
-      preferencias.push({ llave: llave(req), body });
+      preferencias.push({ llave: llave(req), body, clave: req.headers.get("X-Idempotency-Key") ?? "" });
       return json({ id: `pref-${++n}`, init_point: "https://mp.test/checkout" });
     }
     if (url.pathname === "/v1/payments/search" && req.method === "GET") {

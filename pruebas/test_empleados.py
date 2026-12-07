@@ -412,6 +412,24 @@ blk(dday(7), dday(7), None)
 ok("el día del local va desde el primer horario de cualquiera (horario propio incluido)",
    [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in vac(dday(7), None)] == [("06:00", "21:00")], vac(dday(7), None))
 q("select staff_hours_save(%s, false, '[]')", (juli,), uid=own4)
+# H39: cerrar el local un día con turnos ya atendidos (por ejemplo, hoy a la tarde): el 🏖️ cubre el resto, en partes
+dn = [one("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id) "
+          "values (%s, 'Ana', 'Esmaltado', 'manual', 'done', %s, %s, 0, %s) returning id", (pid4, at(8, h1), at(8, h2), st))
+      for h1, h2, st in ((10, 11, tit4), (15, 16, juli))]
+r = blk(dday(8), dday(8), None)
+hm = lambda rows: [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in rows]
+ok("H39: con turnos atendidos ese día, el local se cierra igual: el bloqueo cubre el resto, en partes",
+   not isinstance(r, Exception) and r[0][0]["blocked"] == 1 and hm(vac(dday(8), None)) == [("08:00", "10:00"), ("11:00", "15:00"), ("16:00", "21:00")], (r, vac(dday(8), None)))
+ok("H39: los turnos atendidos quedan como estaban y nadie tiene horarios ese día",
+   [one("select status from bookings where id = %s", (b,)) for b in dn] == ["done", "done"] and fr(juli, dday(8)) == [] and fr(tit4, dday(8)) == [])
+r = blk(dday(8), dday(8), None)
+ok("H39: repetirlo no agrega nada", not isinstance(r, Exception) and r[0][0]["blocked"] == 0 and len(vac(dday(8), None)) == 3, r)
+pcs = [x[0] for x in q("select id from bookings where provider_id = %s and source = 'block' and staff_id is null and service_name like '🏖️%%' "
+                       "and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s order by starts_at", (pid4, dday(8)))]
+q("delete from bookings where id = %s", (pcs[0],), uid=own4)
+ok("H39: con una parte borrada el local sigue cerrado ese día", fr(tit4, dday(8)) == [])
+q("delete from bookings where id = any(%s)", (pcs[1:],), uid=own4)
+ok("H39: sin ninguna parte, el día vuelve a abrir", len(fr(tit4, dday(8))) > 0)
 
 # ofertas
 q("insert into follows (user_id, provider_id) values (%s, %s)", (cli, pid4), uid=cli)
@@ -514,7 +532,158 @@ ok("todas las tablas nuevas tienen RLS",
 ok("cada negocio tiene exactamente un titular",
    one("select count(*) from providers p where (select count(*) from provider_staff s where s.provider_id = p.id and s.is_default) <> 1") == 0)
 ok("ningún turno de la app o a mano queda sin integrante", one("select count(*) from bookings where source in ('app','manual') and staff_id is null") == 0)
-ok("todos los turnos quedan sin cuenta que cobra (null = la principal) en F1", one("select count(*) from bookings where charge_account_id is not null") == 0)
+ok("todos los turnos quedan sin cuenta que cobra (null = la principal) en F1 (las secundarias, apagadas)", one("select count(*) from bookings where charge_account_id is not null") == 0)
+
+# ---------- 3d (D49, D55, D57, D58): cuentas secundarias de Mercado Pago ----------
+own7 = mkuser("andrea@emp.ar", "Andrea")
+pid7, acc7 = negocio(own7, "Peluquería Andrea", "30777001", "2284 7")
+sv7 = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Corte', 30, 10000) returning id", (pid7,), uid=own7)
+tit7 = one("select id from provider_staff where provider_id = %s and is_default", (pid7,))
+pablo7 = int(one("select (staff_save(null, 'Pablo', 1, %s))->>'id'", ([sv7],), uid=own7))
+juan7 = int(one("select (staff_save(null, 'Juan', 2, %s))->>'id'", ([sv7],), uid=own7))
+adm7 = mkuser("admin@emp.ar", "Admin"); q("insert into app_admins (user_id) values (%s)", (adm7,))
+cl7 = [mkuser(f"c7-{i}@emp.ar", f"Cliente {i}") for i in range(12)]
+def connect_staff(staff, mpu):
+    return q("select mp_connect_staff(%s, %s, %s, %s, %s, 15552000)", (pid7, staff, mpu, enc("tok-" + mpu), enc("ref")), role="service_role")
+def book7(c, hh, staff=None, d=4, extra=0):
+    r = q("select book_slot(%s, %s, %s, %s, 'mp', '{}', '{}', %s)", (sv7, at(d, hh), 1 if extra else 0, extra, staff), uid=c)
+    return r[0][0] if not err(r) else r
+def charged(bid): return one("select charge_account_id from bookings where id = %s", (bid,))
+
+ok("3d: las secundarias arrancan apagadas", one("select secondary_accounts_on from app_settings where id") is False
+   and one("select secondary_accounts_enabled()", role="anon") is False)
+ok("3d: apagadas, no se puede conectar la de un integrante", one("select mp_staff_link_check(%s, %s)", (pid7, pablo7), role="service_role") == "secondary_off"
+   and err(connect_staff(pablo7, "mp-pablo"), "secondary_off"))
+ok("3d: solo el admin las prende", err(q("select admin_set_secondary_accounts(true)", uid=own7), "forbidden")
+   and err(q("update app_settings set secondary_accounts_on = true", uid=own7)))
+ok("3d: el admin las prende", one("select admin_set_secondary_accounts(true)", uid=adm7) is True)
+ok("3d: la titular no tiene secundaria (cobra en la principal); un integrante de otro negocio tampoco",
+   one("select mp_staff_link_check(%s, %s)", (pid7, tit7), role="service_role") == "staff_is_owner"
+   and one("select mp_staff_link_check(%s, %s)", (pid7, caro), role="service_role") == "bad_staff")
+ok("3d: el link y la conexión son solo del servidor",
+   err(q("select mp_staff_link_check(%s, %s)", (pid7, pablo7), uid=own7)) and err(q("select mp_connect_staff(%s, %s, 'x', 'y', null, 1)", (pid7, pablo7), uid=own7)))
+ok("3d: la cuenta principal no puede ser la secundaria de un integrante", err(connect_staff(pablo7, f"mp-{pid7}"), "account_in_use"))
+ok("3d: la cuenta que cobra en otro negocio tampoco", err(connect_staff(pablo7, f"mp-{pid}"), "account_in_use"))
+ap = connect_staff(pablo7, "mp-pablo")
+ap = ap[0][0] if not err(ap) else ap
+ok("3d: Pablo conecta su cuenta: secundaria, sin confirmar, ligada a él", not err(ap)
+   and one("select (not is_primary) and status = 'active' and confirmed_at is null from mp_accounts where id = %s", (ap,))
+   and one("select staff_id from mp_assignments where mp_account_id = %s", (ap,)) == pablo7)
+ok("3d: la principal sigue siendo la que cobra para el negocio (provider_can_charge, mp_connected)",
+   one("select provider_can_charge(%s)", (pid7,)) and one("select mp_connected from provider_private where provider_id = %s", (pid7,))
+   and one("select mp_user_id from provider_private where provider_id = %s", (pid7,)) == f"mp-{pid7}")
+ok("3d: a la dueña le llega el aviso para confirmarla", one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_staff' and body like 'Pablo conectó%%'", (pid7,)) == 1)
+ok("3d: la misma cuenta no puede ser de otro integrante", err(connect_staff(juan7, "mp-pablo"), "account_in_use"))
+ok("3d: ni volverse la principal", err(q("select mp_connect(%s, 'mp-pablo', %s, %s, 100)", (pid7, enc("t"), enc("r")), role="service_role"), "account_in_use"))
+st = one("select my_mp_status()", uid=own7)
+sa = {x["staff_id"]: x for x in st["staff_accounts"]}
+ok("3d: my_mp_status muestra la principal como antes y la de Pablo sin confirmar",
+   st["account"] == f"mp-{pid7}" and st["can_charge"] and st["secondary_on"] is True
+   and sa.get(pablo7, {}).get("confirmed") is False and sa[pablo7]["can_charge"] is False and sa[pablo7]["staff_name"] == "Pablo")
+
+# sin confirmar: la seña va a la principal (D57), con un aviso por mes
+b1 = book7(cl7[0], 10, pablo7)
+ok("3d: turno con Pablo sin confirmar → la principal (null), con aviso a la dueña",
+   isinstance(b1, dict) and charged(b1["booking_ids"][0]) is None
+   and one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_staff' and ref like 'sin-cuenta-%%'", (pid7,)) == 1)
+b1b = book7(cl7[1], 11, pablo7)
+ok("3d: …el aviso, una vez por integrante y por mes", one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_staff' and ref like 'sin-cuenta-%%'", (pid7,)) == 1)
+ok("3d: confirmar es de la dueña", err(q("select mp_confirm(%s)", (ap,), uid=own3), "not_found") and err(q("select mp_confirm(%s)", (ap,), uid=cl7[0])))
+ok("3d: no se confirma la principal desde acá", err(q("select mp_confirm(%s)", (acc7,), uid=own7), "not_found"))
+st = one("select mp_confirm(%s)", (ap,), uid=own7)
+ok("3d: la dueña confirma la de Pablo y ya puede cobrar", {x["staff_id"]: x for x in st["staff_accounts"]}[pablo7]["can_charge"] is True
+   and one("select count(*) from mp_account_log where mp_account_id = %s and action = 'staff_confirm'", (ap,)) == 1)
+
+# la regla (D49, D55)
+b2 = book7(cl7[2], 12, pablo7)
+ok("3d: turno con Pablo → la cuenta de Pablo", isinstance(b2, dict) and charged(b2["booking_ids"][0]) == ap)
+b3 = book7(cl7[3], 12, tit7)
+ok("3d: turno con la titular → la principal", isinstance(b3, dict) and charged(b3["booking_ids"][0]) is None)
+b4 = book7(cl7[4], 13)
+ok("3d: «Cualquiera» con la titular libre → la titular y la principal", isinstance(b4, dict)
+   and one("select staff_id from bookings where id = %s", (b4["booking_ids"][0],)) == tit7 and charged(b4["booking_ids"][0]) is None)
+manual(pid7, own7, at(4, 14), staff=tit7)
+b5 = book7(cl7[5], 14)
+s5 = one("select staff_id from bookings where id = %s", (b5["booking_ids"][0],)) if isinstance(b5, dict) else None
+ok("3d: «Cualquiera» con la titular ocupada → quien atiende cobra (Pablo en su cuenta, Juan en la principal)", isinstance(b5, dict)
+   and charged(b5["booking_ids"][0]) == (ap if s5 == pablo7 else None) and s5 in (pablo7, juan7))
+bs = book7(cl7[6], 16, pablo7, d=5, extra=2)
+ok("3d: una serie con Pablo va toda a su cuenta", isinstance(bs, dict) and len(bs["booking_ids"]) == 3
+   and all(charged(x) == ap for x in bs["booking_ids"]))
+
+# cobro: una sola cuenta y la del turno
+ok("3d: checkout_open con la cuenta del turno", not err(q("select checkout_open(%s::bigint[], %s)", ([b2["booking_ids"][0]], ap), role="service_role")))
+ok("3d: …con otra cuenta, no", err(q("select checkout_open(%s::bigint[], %s)", ([b2["booking_ids"][0]], acc7), role="service_role"), "bad_checkout")
+   and err(q("select checkout_open(%s::bigint[], %s)", ([b3["booking_ids"][0]], ap), role="service_role"), "bad_checkout"))
+q("update bookings set client_id = %s where id = %s", (cl7[2], b3["booking_ids"][0]))
+ok("3d: …ni dos cuentas en un mismo cobro", err(q("select checkout_open(%s::bigint[], %s)", ([b2["booking_ids"][0], b3["booking_ids"][0]], ap), role="service_role"), "bad_checkout"))
+due2 = one("select deposit + client_fee + mp_fee from bookings where id = %s", (b2["booking_ids"][0],))
+fee2 = one("select client_fee from bookings where id = %s", (b2["booking_ids"][0],))
+r = one("select confirm_payment(%s::bigint[], 'P-3D-1', %s, p_provider => %s, p_account => %s, p_fee_mp => %s)", ([b2["booking_ids"][0]], due2, pid7, ap, fee2), role="service_role")
+ok("3d: el pago en la cuenta de Pablo confirma el turno, sin revisar", r["confirmed"] == 1 and r["review"] == []
+   and one("select mp_account_id from payments where mp_payment_id = 'P-3D-1'") == ap)
+due4 = one("select deposit + client_fee + mp_fee from bookings where id = %s", (b4["booking_ids"][0],))
+fee4 = one("select client_fee from bookings where id = %s", (b4["booking_ids"][0],))
+r = one("select confirm_payment(%s::bigint[], 'P-3D-2', %s, p_provider => %s, p_account => %s, p_fee_mp => %s)", ([b4["booking_ids"][0]], due4, pid7, ap, fee4), role="service_role")
+ok("3d: si cobró otra cuenta del negocio: confirma igual y va a revisar (account_mismatch)", r["confirmed"] == 1 and "account_mismatch" in r["review"])
+rid = one("select refund_request(%s, null, 100, 'admin')", (b2["booking_ids"][0],), role="service_role")
+ok("3d: una devolución de un turno cobrado por Pablo sale de la cuenta de Pablo", one("select mp_account_id from refunds where id = %s", (rid,)) == ap)
+q("update refunds set status = 'cancelled' where id = %s", (rid,)); q("update bookings set refund_pending = 0 where id = %s", (b2["booking_ids"][0],))
+
+# guardas
+ok("3d: no se desconecta la cuenta de Pablo con un turno pagado a futuro", err(q("select mp_staff_disconnect(%s)", (ap,), uid=own7), "account_has_paid_bookings"))
+q("select booking_reassign(%s, %s)", (b2["booking_ids"][0], juan7), uid=own7)
+ok("3d: pasárselo a Juan no cambia la cuenta que cobró (F2-5)", charged(b2["booking_ids"][0]) == ap
+   and one("select staff_id from bookings where id = %s", (b2["booking_ids"][0],)) == juan7)
+q("update bookings set status = 'cancelled_provider' where provider_id = %s and staff_id = %s and status in ('hold','confirmed')", (pid7, pablo7))
+ok("3d: ni se da de baja a Pablo con turnos pagados a futuro en su cuenta (aunque los atienda Juan)",
+   err(q("select staff_set_active(%s, false)", (pablo7,), uid=own7), "staff_has_paid_bookings"))
+q("update bookings set status = 'cancelled_provider' where id = %s", (b2["booking_ids"][0],))
+st = q("select mp_staff_disconnect(%s)", (ap,), uid=own7)
+ok("3d: sin turnos pagados a futuro, la dueña la desconecta (queda para devoluciones)", not err(st)
+   and one("select status from mp_accounts where id = %s", (ap,)) == "refunds_only")
+b6 = book7(cl7[7], 9, pablo7, d=6)
+ok("3d: desconectada, sus turnos vuelven a la principal", isinstance(b6, dict) and charged(b6["booking_ids"][0]) is None)
+ap2 = connect_staff(pablo7, "mp-pablo")
+ap2 = ap2[0][0] if not err(ap2) else ap2
+ok("3d: la vuelve a conectar: hay que confirmarla de nuevo", ap2 == ap and one("select confirmed_at is null from mp_accounts where id = %s", (ap,)))
+one("select mp_confirm(%s)", (ap,), uid=own7)
+ap3 = connect_staff(pablo7, "mp-pablo")
+ok("3d: reconectar la misma cuenta activa y confirmada no pide confirmarla otra vez",
+   not err(ap3) and one("select confirmed_at is not null from mp_accounts where id = %s", (ap,))
+   and one("select action from mp_account_log where mp_account_id = %s order by id desc limit 1", (ap,)) == "staff_reconnect")
+ap4 = connect_staff(pablo7, "mp-pablo-2")
+ap4 = ap4[0][0] if not err(ap4) else ap4
+ok("3d: otra cuenta de Pablo reemplaza a la anterior (queda para devoluciones) y hay que confirmarla",
+   not err(ap4) and ap4 != ap and one("select status from mp_accounts where id = %s", (ap,)) == "refunds_only"
+   and one("select count(*) from mp_accounts a join mp_assignments m on m.mp_account_id = a.id where m.staff_id = %s and a.status = 'active'", (pablo7,)) == 1
+   and one("select staff_account(%s)", (pablo7,)) == ap4)
+one("select mp_confirm(%s)", (ap4,), uid=own7)
+q("select mp_account_error(%s, 'invalid_grant', true)", (ap4,), role="service_role")
+ok("3d: si se cae la de Pablo, la dueña recibe el aviso con su nombre y la principal no se toca",
+   one("select count(*) from provider_notices where provider_id = %s and kind = 'mp_reconnect' and body like '%%de Pablo%%'", (pid7,)) == 1
+   and one("select provider_can_charge(%s)", (pid7,)) and one("select (my_mp_status())->>'lost'", uid=own7) == "false")
+b7 = book7(cl7[8], 10, pablo7, d=7)
+ok("3d: caída la de Pablo, sus turnos se cobran en la principal (nunca en una cuenta que no puede cobrar)",
+   isinstance(b7, dict) and charged(b7["booking_ids"][0]) is None)
+ok("3d: desconectar la principal no toca las secundarias", not err(q("select mp_disconnect()", uid=own7))
+   and one("select count(*) from mp_accounts where provider_id = %s and status = 'active' and is_primary", (pid7,)) == 0)
+
+# apagadas otra vez: todo a la principal
+ok("3d: sin la principal conectada, un integrante no conecta la suya", err(connect_staff(juan7, "mp-juan"), "mp_not_connected"))
+q("select mp_connect(%s, %s, %s, %s, 15552000)", (pid7, f"mp-{pid7}", enc("tok"), enc("ref")), role="service_role")
+connect_staff(juan7, "mp-juan"); aj = one("select staff_account(%s)", (juan7,)); one("select mp_confirm(%s)", (aj,), uid=own7)
+b8 = book7(cl7[9], 15, juan7, d=8)
+ok("3d: prendidas, Juan cobra en su cuenta", isinstance(b8, dict) and charged(b8["booking_ids"][0]) == aj)
+one("select admin_set_secondary_accounts(false)", uid=adm7)
+b9 = book7(cl7[10], 16, juan7, d=8)
+ok("3d: con el interruptor apagado, todo va a la principal (sin avisos nuevos)", isinstance(b9, dict) and charged(b9["booking_ids"][0]) is None)
+ok("3d: …y no se confirma ninguna", err(q("select mp_confirm(%s)", (aj,), uid=own7), "secondary_off"))
+ok("3d: las tablas nuevas tienen RLS y nadie las lee desde la app",
+   one("select relrowsecurity from pg_class where relname = 'mp_assignments'")
+   and err(q("select * from mp_assignments", uid=own7)) and err(q("select * from mp_accounts", uid=own7)))
+ok("3d: una sola sobrecarga de cada función nueva",
+   one("select count(*) from pg_proc where proname in ('charge_account_for','mp_connect','mp_connect_staff','mp_confirm','mp_staff_disconnect','mp_disconnect') and pronamespace = 'public'::regnamespace") == 6)
 
 print("TODO OK" if not F else f"{F} FALLAS")
 sys.exit(1 if F else 0)

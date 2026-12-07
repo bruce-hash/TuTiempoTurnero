@@ -150,6 +150,17 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     «ahora es con …» lleva a «Ver turno» y `{profesional}` en los mensajes. /privacidad suma «Personas que atienden en cada
     negocio» (D68 (15), a revisar con el abogado: `docs/11-legales.md`); al borrarse el negocio, los nombres se borran
     (`provider_teardown`).
+  - 3d (D49, D55, D57, D58, D70): cuentas secundarias de Mercado Pago, **apagadas** (`app_settings.secondary_accounts_on`,
+    admin → Comisión → «Mercado Pago de cada integrante»). `mp_accounts.is_primary` (una principal activa por negocio,
+    `mp_accounts_one_active`) y `mp_assignments` (de qué integrante es cada secundaria; nunca `mp_accounts.staff_id`). La dueña
+    pide el link en Equipo (`mp-oauth` con `{staff}`, vale 24 h; vuelta `?mp_connected=1&mp_staff=1`), el integrante autoriza
+    (`mp_connect_staff`) y la dueña confirma (`mp_confirm`) o desconecta (`mp_staff_disconnect`, no con turnos pagados a futuro:
+    `account_has_paid_bookings`; la baja del integrante, `staff_has_paid_bookings`). `charge_account_for` da la secundaria
+    confirmada del integrante que atiende o null (la principal; aviso `mp_staff` una vez por mes, D57). Todo lo que esperaba
+    «la cuenta activa» mira la principal (`and is_primary`). `checkout_open` y `_shared/preferencia.ts`: una sola cuenta por
+    cobro y la del turno, sin respaldo hacia otra; la clave de idempotencia incluye la cuenta (R-C1). `confirm_payment_core`:
+    `account_mismatch` si cobró otra cuenta del negocio. Vista en `src/views/prestador/equipo.js` (`staffMpOn`, `staffMp`) y la
+    cuenta que cobró en el detalle del turno (`chargeLine` en `agenda.js`). Pruebas en `test_empleados.py` y `funciones.ts`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

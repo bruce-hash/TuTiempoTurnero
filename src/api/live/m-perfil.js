@@ -163,11 +163,22 @@ Object.assign(LM, {
   },
   // H10: el número va directo a provider_private (nunca por los metadatos de la cuenta); las fotos, al bucket privado
   // "dni" con el nombre de su lado (frente o dorso), que es lo que mira la base para dejar activar
+  // D63: save_my_dni devuelve {error: "dni_taken"} (así el intento queda contado): acá vuelve a ser un error
   setDni: (dni) =>
     saved(
-      sb.rpc("set_my_dni", {
-        p_dni: dni,
-      }),
+      sb
+        .rpc("save_my_dni", {
+          p_dni: dni,
+        })
+        .then((res) =>
+          res && !res.error && res.data && res.data.error
+            ? {
+                error: {
+                  message: res.data.error,
+                },
+              }
+            : res,
+        ),
     ),
   uploadDni: async (side, file) => {
     const ext = DNI_TYPES[file.type];
@@ -183,6 +194,10 @@ Object.assign(LM, {
   deleteProvider: () => saved(sb.rpc("delete_my_provider")),
   // desconecta de verdad (la cuenta queda solo para devoluciones) y devuelve el estado nuevo (my_mp_status)
   mpDisconnect: () => saved(sb.rpc("mp_disconnect")),
+  // 3d (D49): la cuenta de Mercado Pago de un integrante. La dueña confirma la que conectó (recién ahí cobra) o la
+  // desconecta (no con turnos pagados a futuro en esa cuenta); las dos devuelven el estado nuevo (my_mp_status)
+  mpConfirm: (account) => saved(sb.rpc("mp_confirm", { p_account: account })),
+  mpStaffDisconnect: (account) => saved(sb.rpc("mp_staff_disconnect", { p_account: account })),
   // Registrá tu negocio (paso 1): crea el negocio de la cuenta que llama y marca el paso
   registerBusiness: async (reg) => {
     const pid = await saved(
@@ -212,5 +227,20 @@ Object.assign(LM, {
       throw new Error("No se pudo abrir Mercado Pago");
     }
     safeRedirect(res.data.url);
+  },
+  // 3d: el link para que un integrante conecte SU cuenta (la dueña se lo pasa; vale 24 h). Devuelve la dirección.
+  mpStaffLink: async (staff) => {
+    const res = await sb.functions.invoke("mp-oauth", {
+      body: { staff },
+    });
+    if (res.error) {
+      // el motivo viene en el cuerpo (secondary_off, bad_staff, staff_is_owner, mp_not_connected)
+      const body = res.error.context && res.error.context.json ? await res.error.context.json().catch(() => null) : null;
+      throw new Error((body && body.error) || "No se pudo crear el link");
+    }
+    if (!res.data || !res.data.url) {
+      throw new Error("No se pudo crear el link");
+    }
+    return res.data.url;
   },
 });

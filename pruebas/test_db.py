@@ -270,6 +270,45 @@ q("update bookings set created_at = now() - interval '25 hours' where client_id=
 ok("los intentos de hace más de 24 h no cuentan", not err(try_book(), "too_many_attempts"))
 q("delete from bookings where client_id=%s", (cab,))
 
+# D62 (S04): por negocio, hasta 3 reservas sin pagar abiertas de cuentas nuevas (menos de 7 días); una serie cuenta una vez
+def nueva(i):
+    u = mkuser(f"nueva{i}@test.ar", f"Nueva {i}")
+    q("update auth.users set created_at = now() - interval '2 days' where id = %s", (u,))
+    return u
+nv = [nueva(i) for i in range(5)]
+def book_as(uid, weeks=0, extra=0, when=st3):
+    return q("select book_slot(%s, %s, %s, %s, 'mp')", (svc_u, when, weeks, extra), uid=uid)
+pu = q("select provider_id from services where id = %s", (svc_u,))[0][0]
+du = q("select duration_min from services where id = %s", (svc_u,))[0][0]
+libres = [r[0].replace(tzinfo=tz) for k in range(1, 6) for r in q("select s from slot_starts(%s, %s, %s) s", (pu, d1 + dt.timedelta(days=k), du))][::3]   # hora local
+def fake_hold(uid):
+    t = far + dt.timedelta(hours=fake_n[0]); fake_n[0] += 1
+    return q("insert into bookings (provider_id, client_id, source, status, starts_at, ends_at, price, hold_expires_at) values (%s,%s,'app','hold',%s,%s,1000, now() + interval '10 minutes') returning id",
+             (pu, uid, t, t + dt.timedelta(minutes=30)))
+rs = book_as(nv[0], weeks=1, extra=3)
+ok("D62: una serie de una cuenta nueva (4 turnos) cuenta como una sola reserva", not err(rs) and len(rs[0][0]["booking_ids"]) == 4, str(rs))
+ok("D62: con 1 y 2 reservas de cuentas nuevas, otras cuentas nuevas reservan", not err(fake_hold(nv[1])) and not err(fake_hold(nv[2])))
+r62 = book_as(nv[3], when=libres[0])
+ok("D62: con el tope lleno (3), la cuenta nueva ve lo mismo que un horario ocupado", err(r62, "slot_taken"), str(r62) + str(q("select client_id, status, series_id, hold_expires_at > now(), source from bookings where provider_id = %s and status = 'hold'", (pid2,))))
+r62 = book_as(cab, when=libres[0])
+ok("D62: una cuenta con más de 7 días reserva igual", not err(r62), str(r62))
+if not err(r62): q("delete from bookings where id = any(%s)", (r62[0][0]["booking_ids"],))
+q("update bookings set hold_expires_at = now() - interval '1 minute' where client_id = %s", (nv[1],))
+r62 = book_as(nv[3], when=libres[0])
+ok("D62: al vencer una retención se libera un lugar", not err(r62), str(r62))
+adm62 = mkuser("admin62@test.ar", "Admin 62"); q("insert into app_admins (user_id) values (%s)", (adm62,))
+ok("D62: solo el admin cambia el tope", err(q("select admin_set_new_holds(5, 7)", uid=cli1), "forbidden")
+   and err(q("select admin_set_new_holds(0, 7)", uid=adm62), "bad_value") and err(q("select admin_set_new_holds(3, 91)", uid=adm62), "bad_value"))
+q("select admin_set_new_holds(4, 7)", uid=adm62)
+r62 = book_as(nv[4], when=libres[1])
+ok("D62: con el tope en 4, entra la cuarta", not err(r62), str(r62))
+q("select admin_set_new_holds(4, 1)", uid=adm62)
+ok("D62: con la antigüedad en 1 día, las cuentas de 2 días ya no son nuevas", not err(fake_hold(nv[1])))
+q("select admin_set_new_holds(3, 0)", uid=adm62)
+ok("D62: con 0 días no hay tope", not err(fake_hold(nv[2])) and not err(fake_hold(nv[3])))
+q("select admin_set_new_holds(3, 7)", uid=adm62)
+q("delete from bookings where client_id = any(%s)", ([str(x) for x in nv],))
+
 # asistencia y ficha
 mid = q("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price) values (%s,'Juan Manual','Corte','manual','confirmed', now() - interval '2 hours', now() - interval '1 hour', 10000) returning id", (pid2,), uid=prov2)
 ok("prestador agenda a mano", not err(mid)); mid = mid[0][0]
@@ -496,9 +535,14 @@ ok("el estado de su verificación: sin número ni fotos", q("select my_dni_statu
 q("insert into storage.objects (bucket_id, name) values ('dni', %s), ('dni', %s)", (f"{nu}/frente-1.png", f"{nu}/dorso-1.png"), uid=nu)
 ok("activar sin número: rechazado", err(q("select admin_set_provider(%s,'active',true)", (pn_,), uid=adm), "dni_missing"))
 ok("número con puntos o corto: rechazado", err(q("select set_my_dni('30.111.555')", uid=nu), "bad_dni") and err(q("select set_my_dni('123456')", uid=nu), "bad_dni"))
-ok("número de otro prestador: rechazado con error claro", err(q("select set_my_dni('30111222')", uid=nu), "dni_taken"))
-ok("…también en el alta", err(q("select register_provider('Otro', 'x', array['b'], '1', '28111222')", uid=mkuser("otro-dni@test.ar", "Otro")), "dni_taken"))
-ok("el dueño carga su número", not err(q("select set_my_dni('30111555')", uid=nu)) and q("select my_dni_status()", uid=nu)[0][0]["number"] is True)
+ok("número de otro prestador aprobado: {error: dni_taken} y no se guarda",
+   q("select save_my_dni('30111222')", uid=nu)[0][0] == {"error": "dni_taken"} and q("select my_dni_status()", uid=nu)[0][0]["number"] is False)
+ok("…set_my_dni (la app vieja) tampoco lo guarda", not err(q("select set_my_dni('30111222')", uid=nu)) and q("select my_dni_status()", uid=nu)[0][0]["number"] is False)
+od = mkuser("otro-dni@test.ar", "Otro")
+pod = q("select register_provider('Otro', 'x', array['b'], '1', '28111222')", uid=od)
+ok("…en el alta, sigue sin el DNI (D63: no dice que está registrado)", not err(pod)
+   and q("select dni_number from provider_private where provider_id=%s", (pod[0][0],))[0][0] is None)
+ok("el dueño carga su número", q("select save_my_dni('30111555')", uid=nu)[0][0] == {"ok": True} and q("select my_dni_status()", uid=nu)[0][0]["number"] is True)
 ok("el dueño no lee el número ni puede escribirlo directo", err(q("select dni_number from provider_private", uid=nu)) and err(q("update provider_private set dni_number='1' where provider_id=%s", (pn_,), uid=nu)))
 ok("un cliente no puede cargar DNI", err(q("select set_my_dni('30111666')", uid=cli1), "not_provider"))
 ap_n = [x for x in q("select admin_providers('pending')", uid=adm)[0][0] if x["id"] == pn_][0]
@@ -508,7 +552,7 @@ ok("admin activa = verifica", not err(q("select admin_set_provider(%s,'active',f
 ok("…con quién y cuándo", q("select dni_verified_by = %s and dni_verified_at > now() - interval '1 minute' from provider_private where provider_id=%s", (adm, pn_))[0][0] is True)
 ok("verificado, el dueño ya no cambia su número", err(q("select set_my_dni('30111777')", uid=nu), "dni_locked"))
 ok("el público ve la verificación (H11 sale de dni_verified)", q("select (get_provider(%s))->>'dni_verified'", (pn_,), role="anon")[0][0] == "true")
-ok("set_my_dni y my_dni_status: anon no", err(q("select set_my_dni('30111888')", role="anon")) and err(q("select my_dni_status()", role="anon")))
+ok("set_my_dni, save_my_dni y my_dni_status: anon no", err(q("select set_my_dni('30111888')", role="anon")) and err(q("select save_my_dni('30111888')", role="anon")) and err(q("select my_dni_status()", role="anon")))
 ok("dni_photos es interna", err(q("select dni_photos(%s)", (nu,), uid=nu)))
 
 # Bloque 2b (D24): retención de las fotos del DNI. dni_photos_due dice qué borrar (la Edge Function dni-cleanup lo borra
@@ -831,9 +875,31 @@ ok("D44: volver a correr la migración no duplica los precargados ni devuelve el
    and not any(f["id"] == dom for f in q("select admin_finance(%s)", (yy,), uid=adm)[0][0]["fixed_items"])
    and q("select amount from admin_fixed_expenses where id=%s", (host,))[0][0] == 9000)
 
+# D65 (S11): nombres prohibidos y cambios de nombre de un profesional aprobado
+u65 = mkuser("nombre65@test.ar", "Nombre 65")
+ok("D65: no se da de alta un negocio con «Soporte TuTiempo» (sin importar mayúsculas, tildes, espacios ni signos)",
+   all(err(q("select register_provider(%s, 'x', array['b'], '1', '35999111')", (n,), uid=u65), "name_not_allowed")
+       for n in ("Soporte TuTiempo", "Barbería Tu-Tiempo", "MERCADO PAGO Uñas", "Sopórte técnico")))
+pend65 = q("select register_provider('Uñas Sesenta y Cinco', 'x', array['u'], '1', '35999111')", uid=u65)
+ok("D65: un nombre común sí", not err(pend65)); pend65 = pend65[0][0]
+st65 = q("select status from providers where id=%s", (pid,))[0][0]
+old65 = q("select name from providers where id=%s", (pid,))[0][0]
+ok("D65: el profesional aprobado no se renombra «Soporte TuTiempo»", st65 == "active" and err(q("update providers set name='Soporte TuTiempo' where id=%s", (pid,), uid=prov), "name_not_allowed"))
+q("update providers set name='Sofía Studio Nuevo' where id=%s", (pid,), uid=prov)
+ok("D65: cada cambio de nombre de un profesional aprobado queda para el admin",
+   q("select old_name, new_name from provider_name_changes where provider_id=%s", (pid,)) == [(old65, "Sofía Studio Nuevo")]
+   and any(c["new_name"] == "Sofía Studio Nuevo" and c["old_name"] == old65 for c in q("select admin_name_changes()", uid=adm)[0][0]))
+q("update providers set name='Uñas 65 Nuevo' where id=%s", (pend65,), uid=u65)
+ok("D65: el de un alta pendiente, no (todavía no está aprobado)", q("select count(*) from provider_name_changes where provider_id=%s", (pend65,))[0][0] == 0)
+ok("D65: solo el admin ve los cambios", err(q("select admin_name_changes()", uid=prov), "forbidden")
+   and err(q("select * from provider_name_changes", uid=prov)) and err(q("select * from blocked_name_words", uid=prov)))
+q("update providers set name=%s where id=%s", (old65, pid))
+
 # borrar cuentas
+rv66 = q("insert into reviews (provider_id, client_id, author, stars, body) values (%s, %s, 'Ana L.', 4, 'Muy bien') returning id", (pid, cli1))[0][0]
 ok("borrar cuenta de cliente", not err(q("select delete_my_account()", uid=cli1)) and q("select count(*) from auth.users where id=%s", (cli1,))[0][0] == 0)
 ok("los turnos quedan anónimos", q("select count(*) from bookings where client_name='Ana López'")[0][0] == 0)
+ok("D66: su reseña queda, firmada como «Cliente» (sin su nombre)", q("select author, stars, body, client_id from reviews where id=%s", (rv66,)) == [("Cliente", 4, "Muy bien", None)])
 dp = q("select delete_my_provider()", uid=prov)
 ok("borrar perfil de prestador", not err(dp) and q("select status from providers where id=%s", (pid,))[0][0] == "deleted")
 ok("ya no aparece en ningún rubro", q("select count(*) from provider_categories where provider_id=%s and active", (pid,))[0][0] == 0)
@@ -893,8 +959,28 @@ ok("el prestador de prueba está eliminado", q("select status from providers whe
 nd = mkuser("dni-elim@test.ar", "Dni Elim")
 ok("un alta con el DNI de un prestador eliminado se acepta", not err(q("select register_provider('Dni Elim', 'x', array['b'], '1', '30111560')", uid=nd)))
 ok("…y al eliminado no se le borra el dato", q("select dni_number from provider_private where provider_id = %s", (pz,))[0][0] == "30111560")
-ok("pero otro alta con ese DNI (ahora de un prestador activo o pendiente) se rechaza",
-   err(q("select register_provider('Dni Elim 2', 'x', array['b'], '1', '30111560')", uid=mkuser("dni-elim2@test.ar", "Dni Elim 2")), "dni_taken"))
+# D63: el de un alta pendiente no bloquea a otra alta (se resuelve al aprobar)
+nd2 = mkuser("dni-elim2@test.ar", "Dni Elim 2")
+pe2 = q("select register_provider('Dni Elim 2', 'x', array['b'], '1', '30111560')", uid=nd2)
+ok("D63: otra alta con el DNI de un alta pendiente se acepta, con el número", not err(pe2)
+   and q("select dni_number from provider_private where provider_id=%s", (pe2[0][0],))[0][0] == "30111560")
+pe1 = q("select id from providers where owner_id=%s", (nd,))[0][0]
+dups = {x["id"]: x["others"] for x in q("select admin_dni_dups()", uid=adm)[0][0]}
+ok("D63: el admin ve el DNI repetido en las dos altas (no el eliminado)",
+   [o["id"] for o in dups.get(pe1, [])] == [pe2[0][0]] and [o["id"] for o in dups.get(pe2[0][0], [])] == [pe1]
+   and pz not in dups)
+ok("D63: admin_dni_dups es solo del admin", err(q("select admin_dni_dups()", uid=nd), "forbidden") and err(q("select admin_dni_dups()", role="anon")))
+q("insert into storage.objects (bucket_id, name) values ('dni', %s), ('dni', %s)", (f"{nd}/frente-1.png", f"{nd}/dorso-1.png"), uid=nd)
+q("insert into storage.objects (bucket_id, name) values ('dni', %s), ('dni', %s)", (f"{nd2}/frente-1.png", f"{nd2}/dorso-1.png"), uid=nd2)
+ok("D63: se aprueba una", not err(q("select admin_set_provider(%s,'active',true)", (pe1,), uid=adm)))
+ok("D63: …la otra, con el mismo DNI, ya no (dni_taken)", err(q("select admin_set_provider(%s,'active',true)", (pe2[0][0],), uid=adm), "dni_taken"))
+dn3 = mkuser("dni-tres@test.ar", "Dni Tres")
+p3_ = q("select register_provider('Dni Tres', 'x', array['b'], '1', null)", uid=dn3)[0][0]
+r3 = [q("select save_my_dni('30111560')", uid=dn3)[0][0] for _ in range(3)]
+ok("D63: tres intentos con el DNI de un aprobado: {error: dni_taken}", r3 == [{"error": "dni_taken"}] * 3)
+ok("D63: …el cuarto, aunque sea libre, dni_too_many", err(q("select save_my_dni('30111999')", uid=dn3), "dni_too_many"))
+ok("D63: …y el alta de esa cuenta tampoco prueba más", q("select dni_attempts_today(%s)", (dn3,))[0][0] == 3)
+ok("D63: dni_attempts no se lee desde la app", err(q("select * from dni_attempts", uid=dn3)) and err(q("select dni_taken_by_other('30111560', null)", uid=dn3)))
 
 # Bloque 2b: un gasto sin fecha queda en el día de Buenos Aires (antes current_date: el día en UTC)
 ex = q("insert into expenses (provider_id, concept, amount, category) values (%s, 'Sin fecha', 100, 'Otros') returning spent_on", (pid3,), uid=nails_owner)

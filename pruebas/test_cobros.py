@@ -195,28 +195,34 @@ svc_role("select count(*) from checkouts_due(10)")   # se cierra: sus turnos ya 
 # avisos rechazados: uno por motivo y pago en 24 h (suma hits), el id saneado, tope por hora
 svc_role("select mp_webhook_event('P1-FIRMA', %s, %s, 'bad_signature', 'la firma no coincide')", (pid, acc1))
 svc_role("select mp_webhook_event('P1-FIRMA', %s, %s, 'bad_signature', 'la firma no coincide')", (pid, acc1))
-ok("Paso 1: un aviso rechazado que se repite suma hits (una fila)", q("select hits, detail from mp_webhook_events where mp_payment_id = 'P1-FIRMA'") == [(2, "la firma no coincide")])
-svc_role("select mp_webhook_event('<script>alert(1)</script>', null, null, 'no_signature', %s)", ("<b>x</b>" + "y" * 300,))
-row = q("select mp_payment_id, detail from mp_webhook_events where reason = 'no_signature' order by id desc limit 1")[0]
+ok("Paso 1 y D67: un aviso rechazado que se repite suma hits (una fila, sin número de pago)",
+   q("select mp_payment_id, hits, detail from mp_webhook_events where reason = 'bad_signature' and provider_id = %s", (pid,)) == [(None, 2, "la firma no coincide")])
+svc_role("select mp_webhook_event('X9', null, null, 'no_signature', 'sin firma')")
+svc_role("select mp_webhook_event('<script>alert(1)</script>', null, null, 'unknown_provider', %s)", ("<b>x</b>" + "y" * 300,))
+row = q("select mp_payment_id, detail from mp_webhook_events where reason = 'unknown_provider' order by id desc limit 1")[0]
 ok("Paso 1: el id del pago y el detalle se guardan saneados (sin < >, cortos)", row[0] == "scriptalert1script" and "<" not in row[1] and len(row[1]) <= 160)
 ok("Paso 1: un motivo inventado no entra", err(q("select mp_webhook_event('X', null, null, 'cualquiera')", role="service_role")))
 ok("Paso 1: la app no registra avisos", err(q("select mp_webhook_event('X', null, null, 'bad_signature')", uid=cli)))
 q("insert into mp_webhook_events (mp_payment_id, reason, last_at) select 'FLOOD-' || g, 'bad_signature', now() from generate_series(1, 500) g")
-svc_role("select mp_webhook_event('P1-TOPE', null, null, 'bad_signature')")
-ok("Paso 1: con 500 avisos en la última hora no se registran más (un ataque no llena la tabla)", one("select count(*) from mp_webhook_events where mp_payment_id = 'P1-TOPE'") == 0)
+n_ev = one("select count(*) from mp_webhook_events")
+svc_role("select mp_webhook_event('P1-TOPE', null, null, 'no_signature', 'otro')")
+ok("Paso 1: con 500 rechazos en la última hora no se registran más (un ataque no llena la tabla)", one("select count(*) from mp_webhook_events") == n_ev
+   and one("select hits from mp_webhook_events where reason = 'no_signature' and provider_id is null and mp_payment_id is null") == 1)
+svc_role("select mp_webhook_event('P1-REAL', null, null, 'unknown_provider', 'pago real')")
+ok("D67: con el tope de rechazos lleno, el registro de un pago real entra igual", one("select count(*) from mp_webhook_events where mp_payment_id = 'P1-REAL'") == 1)
 q("delete from mp_webhook_events where mp_payment_id like 'FLOOD-%%'")
 rv = one("select admin_review()", uid=adm)
 ok("Paso 1: Para revisar trae el detalle y las veces de cada aviso, y el resumen de rechazados",
-   any(e["mp_payment_id"] == "P1-FIRMA" and e["hits"] == 2 and e["detail"] for e in rv["webhook_events"])
+   any(e["reason"] == "bad_signature" and e["mp_payment_id"] is None and e["hits"] == 2 and e["detail"] for e in rv["webhook_events"])
    and rv["webhook_alert"]["rejected"] >= 3 and rv["webhook_alert"]["rejected_reason"] in ("bad_signature", "no_signature"))
 # 11/11 · H06: diagnóstico del rechazo, firma válida que apaga el aviso, agrupados por motivo
 ok("H06: Para revisar dice que el aviso sigue (rechazos sin una firma válida después)", rv["webhook_alert"]["active"] is True and rv["webhook_alert"]["last_ok"] is None)
 svc_role("select mp_webhook_event('P1-FIRMA', %s, %s, 'bad_signature', 'la firma no coincide', %s::jsonb)",
          (pid, acc1, '{"id_from": "url", "manifest": "id:p1-firma;request-id:abc;ts:1;", "v1_start": "0a1b2c3d"}'))
 ok("H06: el rechazo guarda el diagnóstico (en la misma fila: suma hits)",
-   q("select hits, diag->>'id_from', diag->>'manifest' from mp_webhook_events where mp_payment_id = 'P1-FIRMA'") == [(3, "url", "id:p1-firma;request-id:abc;ts:1;")])
-svc_role("select mp_webhook_event('P1-LARGO', %s, null, 'bad_signature', null, %s::jsonb)", (pid, '{"manifest": "' + "x" * 3000 + '"}'))
-ok("H06: un diagnóstico demasiado largo no se guarda entero", one("select diag from mp_webhook_events where mp_payment_id = 'P1-LARGO'") == {"truncated": True})
+   q("select hits, diag->>'id_from', diag->>'manifest' from mp_webhook_events where reason = 'bad_signature' and provider_id = %s", (pid,)) == [(3, "url", "id:p1-firma;request-id:abc;ts:1;")])
+svc_role("select mp_webhook_event('P1-LARGO', null, null, 'bad_signature', null, %s::jsonb)", ('{"manifest": "' + "x" * 3000 + '"}',))
+ok("H06: un diagnóstico demasiado largo no se guarda entero", one("select diag from mp_webhook_events where reason = 'bad_signature' and provider_id is null") == {"truncated": True})
 ok("H06: la base no acepta un diagnóstico que no sea un objeto corto",
    err(q("insert into mp_webhook_events (reason, diag) values ('bad_signature', '[1]'::jsonb)")) and err(q("insert into mp_webhook_events (reason, diag) values ('bad_signature', jsonb_build_object('x', repeat('y', 3000)))")))
 ok("H06: ni la app ni el admin registran firmas válidas ni leen el estado sin ser admin",
@@ -226,7 +232,7 @@ rv = one("select admin_review()", uid=adm)
 g = {x["reason"]: x for x in rv["webhook_groups"]}
 ok("H06: los descartados vienen agrupados por motivo (cuántos avisos, en cuántas filas) y con el diagnóstico",
    g.get("bad_signature", {}).get("hits", 0) >= 4 and g["bad_signature"]["rows"] >= 2 and "no_signature" in g
-   and any(e["mp_payment_id"] == "P1-FIRMA" and e["diag"]["v1_start"] == "0a1b2c3d" for e in rv["webhook_events"]))
+   and any(e["reason"] == "bad_signature" and (e["diag"] or {}).get("v1_start") == "0a1b2c3d" for e in rv["webhook_events"]))
 # una firma válida sin prestador (por ejemplo, la simulación del panel) no apaga los rechazos de un prestador; la de ese
 # prestador, sí (y un rechazo sin prestador se apaga con cualquier firma válida)
 svc_role("select mp_webhook_ok(null, 'principal')")
@@ -236,7 +242,7 @@ svc_role("select mp_webhook_ok(%s, 'principal')", (pid,))
 svc_role("select mp_webhook_ok(%s, 'principal')", (pid,))
 rv = one("select admin_review()", uid=adm)
 ok("H06: cuando los avisos vuelven a validar, el aviso de Para revisar se apaga solo (los rechazos quedan en la lista)",
-   rv["webhook_alert"]["active"] is False and rv["webhook_alert"]["rejected"] >= 5 and any(e["mp_payment_id"] == "P1-FIRMA" for e in rv["webhook_events"]))
+   rv["webhook_alert"]["active"] is False and rv["webhook_alert"]["rejected"] >= 5 and any(e["reason"] == "bad_signature" and e["provider_name"] for e in rv["webhook_events"]))
 svc_role("select mp_webhook_event('P1-FIRMA2', %s, %s, 'bad_signature', 'la firma no coincide')", (pid, acc1))
 ok("H06: un rechazo nuevo después de la última firma válida lo vuelve a prender", one("select admin_review()", uid=adm)["webhook_alert"]["active"] is True)
 ok("H06: mp_webhook_ok cuenta las firmas válidas por prestador (0: sin prestador)",

@@ -34,7 +34,7 @@ export function admCom(data) {
       <div class="tot"><span>El cliente paga al reservar</span><span>${money(ex.total)}</span></div></div>
       <p class="note" style="text-align:left;margin:6px 0 0">Total = (seña + comisión) / (1 − % de Mercado Pago), redondeado para arriba. El profesional recibe ${money(ex.deposit)} ahora y ${money(price - ex.deposit)} en el local; TuTiempo, ${money(ex.fee)}.</p></div>
     <p class="note" style="text-align:left;margin:0 0 10px">Los cambios valen para las reservas nuevas; las ya hechas no cambian.</p>
-    <div class="err" id="comerr"></div><button class="btn btn-pri btn-block" type="submit">Guardar comisiones</button></form>${dniPanel()}${stampsPanel()}${holidaysPanel()}${LIVE ? siteForm(data.siteUrl) : ""}`;
+    <div class="err" id="comerr"></div><button class="btn btn-pri btn-block" type="submit">Guardar comisiones</button></form>${dniPanel()}${newHoldsPanel()}${stampsPanel()}${secondaryPanel()}${holidaysPanel()}${LIVE ? siteForm(data.siteUrl) : ""}`;
 }
 // H24: dirección del sitio con la que la base arma los links de los avisos a los clientes (recordatorios, cancelaciones)
 function siteForm(url) {
@@ -51,6 +51,23 @@ function stampsPanel() {
   const on = stampsOn();
   return `<div class="panel"><p class="lbl">Sellos</p><div class="swrow"><div><b>${ic("sellos")} Tarjetas de sellos</b><div class="hint">${on ? "Los profesionales pueden dar sellos y los clientes canjean su premio" : "Apagadas: no se ven en ningún lado y no se suman sellos"}</div></div><button class="tg" data-act="admStamps" aria-pressed="${on}" aria-label="Tarjetas de sellos"></button></div>
     <p class="note" style="text-align:left;margin:8px 0 0">${on ? "Si las apagás, desaparecen de los perfiles, de Mis turnos y del panel de los profesionales, y no se suman sellos. Las tarjetas, los sellos y los premios ganados quedan guardados." : "Si las volvés a encender, cada cliente vuelve a ver su tarjeta como estaba y los premios ganados se pueden canjear."}</p></div>`;
+}
+// 3d (D58): las cuentas de Mercado Pago de los integrantes de un equipo. Apagadas hasta el cobro real de prueba: todas las
+// señas van a la cuenta de la dueña. Prendidas, cada integrante puede conectar la suya y la dueña la confirma.
+function secondaryPanel() {
+  const on = S.secondaryOn === true;
+  return `<div class="panel"><p class="lbl">Equipos</p><div class="swrow"><div><b>${ic("mp")} Mercado Pago de cada integrante</b><div class="hint">${on ? "Cada integrante puede cobrar las señas de sus turnos en su cuenta, cuando la dueña la confirma" : "Apagado: todas las señas se cobran en la cuenta de la dueña del negocio"}</div></div><button class="tg" data-act="admSecondary" aria-pressed="${on}" aria-label="Mercado Pago de cada integrante"></button></div>
+    <p class="note" style="text-align:left;margin:8px 0 0">${on ? "Si lo apagás, los turnos nuevos se cobran en la cuenta de la dueña. Lo que ya se cobró en la cuenta de un integrante queda ahí (las devoluciones salen de esa cuenta)." : "Prendelo recién después del cobro real de prueba con una cuenta de integrante."}</p></div>`;
+}
+// D62 (S04): nadie acapara los horarios de un negocio con cuentas recién creadas. Con el tope lleno, la cuenta nueva ve
+// lo mismo que un horario ocupado; la base lo hace cumplir (bookings_new_account_holds).
+function newHoldsPanel() {
+  const cfg = S.newHolds || { max: 3, days: 7 };
+  return `<form class="panel" id="fNewHolds" novalidate><p class="lbl">Reservas sin pagar de cuentas nuevas</p>
+    <div class="opts" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="f"><label for="nhMax">Por negocio, a la vez</label><input id="nhMax" type="number" inputmode="numeric" min="1" max="50" value="${+cfg.max}"></div>
+    <div class="f"><label for="nhDays">Cuenta nueva: menos de (días)</label><input id="nhDays" type="number" inputmode="numeric" min="0" max="90" value="${+cfg.days}"></div></div>
+    <p class="note" style="text-align:left;margin:8px 0 10px">${+cfg.days ? `Un negocio no puede tener más de <b>${+cfg.max}</b> reserva${+cfg.max > 1 ? "s" : ""} esperando el pago de la seña hechas por cuentas creadas hace menos de <b>${+cfg.days}</b> día${+cfg.days > 1 ? "s" : ""}. Con el tope lleno, la cuenta nueva ve el horario como ocupado. Una serie cuenta como una sola reserva.` : "Con 0 días no hay tope: cualquier cuenta reserva sin límite por negocio (siguen los topes por cuenta)."} El horario se retiene 10 minutos mientras se paga.</p>
+    <div class="err" id="nherr"></div><button class="btn btn-ghost btn-block" type="submit">Guardar</button></form>`;
 }
 function dniPanel() {
   const on = dniRequired();
