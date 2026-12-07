@@ -1,19 +1,21 @@
 import { NOW, TODAY, addDays, dkey, toMin } from "./fechas.js";
 import { ME } from "./prestadores.js";
-import { busy, cfg, holidayClosed, ranges } from "./turnero.js";
+import { busyLane, cfg, holidayClosed, ranges } from "./turnero.js";
+import { hasTeam, soleStaff, staffActive, staffCfg } from "./equipo.js";
 
 // Huecos libres del prestador en un día: 30 minutos o más dentro de su horario, sin turnos, reservas en pago ni
 // bloqueos (y desde ahora, si es hoy, redondeado a la media hora). [[desde, hasta]] en minutos del día. Los usa la Agenda
 // ("Ofrecer") y Clientes → Seguidores ("Ofrecer turno"). La base vuelve a controlar que estén libres (offer_slot).
-export function freeGaps(day, pid = ME()) {
-  const conf = cfg(pid);
+// F1 (3b-2): con sid, los de ese integrante (su horario y su carril); sin sid, los del único activo o del negocio.
+export function freeGaps(day, pid = ME(), sid = soleStaff(pid)) {
+  const conf = sid != null ? staffCfg(pid, sid) : cfg(pid);
   const dow = new Date(day + "T12:00:00").getDay();
   const rngs = ranges(conf, dow);
   // 10/11: un feriado cerrado no tiene huecos para ofrecer (nadie lo podría reservar; la base tampoco lo deja)
   if (!rngs.length || holidayClosed(pid, day)) {
     return [];
   }
-  const taken = busy(pid, day).map((item) => [toMin(item.time), toMin(item.time) + item.dur]);
+  const taken = busyLane(pid, day, sid).map((item) => [toMin(item.time), toMin(item.time) + item.dur]);
   for (let index = 1; index < rngs.length; index++) {
     if (rngs[index][0] > rngs[index - 1][1]) {
       taken.push([rngs[index - 1][1], rngs[index][0]]);
@@ -50,12 +52,14 @@ export function freeGaps(day, pid = ME()) {
   return gaps;
 }
 
-// los huecos de los próximos días (para ofrecerle un turno a un seguidor): [{day, from, to}] en minutos
+// los huecos de los próximos días (para ofrecerle un turno a un seguidor): [{day, from, to, staff}] en minutos. Con
+// equipo, los de cada integrante (una oferta es siempre de alguien: offer_slot)
 export function nextGaps(days = 7, pid = ME()) {
   const out = [];
+  const crew = hasTeam(pid) ? staffActive(pid).map((st) => st.id) : [soleStaff(pid)];
   for (let offset = 0; offset < days; offset++) {
     const day = dkey(addDays(offset));
-    freeGaps(day, pid).forEach(([from, to]) => out.push({ day, from, to }));
+    crew.forEach((staff) => freeGaps(day, pid, staff).forEach(([from, to]) => out.push({ day, from, to, staff })));
   }
-  return out;
+  return out.sort((a, b) => a.day.localeCompare(b.day) || a.from - b.from);
 }

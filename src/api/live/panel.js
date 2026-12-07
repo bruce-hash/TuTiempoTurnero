@@ -373,16 +373,18 @@ export const livePanel = {
   },
   async myOffers() {
     const rows = await call(
-      sb.from("slot_offers").select("starts_at,target_user").eq("provider_id", S.me).gte("starts_at", new Date().toISOString()).limit(1e3),
+      sb.from("slot_offers").select("starts_at,target_user,staff_id").eq("provider_id", S.me).gte("starts_at", new Date().toISOString()).limit(1e3),
     );
     S.offered = {};
     S.offeredTo = {};
     (rows || []).forEach((row) => {
       const { date, time } = isoToLocal(row.starts_at);
+      // F1: lo ofrecido es de un integrante (la misma clave que sendOffer)
+      const key = date + "|" + time + (row.staff_id == null ? "" : "|" + row.staff_id);
       if (row.target_user) {
-        S.offeredTo[row.target_user + "|" + date + "|" + time] = true;
+        S.offeredTo[row.target_user + "|" + key] = true;
       } else {
-        S.offered[date + "|" + time] = true;
+        S.offered[key] = true;
       }
     });
   },

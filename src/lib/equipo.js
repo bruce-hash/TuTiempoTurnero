@@ -151,3 +151,26 @@ export function nameError(pid, name, id) {
   return "";
 }
 export const STAFF_MAX = 20;
+
+// ---------- Carriles (3b-2): cada integrante tiene su agenda; un bloqueo sin integrante es de todo el local ----------
+// el integrante de un turno o bloqueo: el suyo; un bloqueo sin integrante es del local (null); un turno de la demo que
+// no lo dice es del titular (en vivo todo turno lo trae: bookings_staff_required)
+export function laneOf(pid, item) {
+  if (item.staff != null) {
+    return item.staff;
+  }
+  if (item.type === "block" || item.busy) {
+    return null;
+  }
+  const tit = titular(pid);
+  return tit ? tit.id : null;
+}
+// ¿ocupa el carril de ese integrante? (sus turnos, sus bloqueos y los del local). Sin integrante, todo
+export const inLane = (pid, item, sid) => sid == null || laneOf(pid, item) == null || laneOf(pid, item) == sid;
+// el único integrante activo (un negocio sin equipo), o null
+export function soleStaff(pid) {
+  const list = staffActive(pid);
+  return list.length === 1 ? list[0].id : null;
+}
+// el integrante activo con ese id, o null (lo elegido en la Agenda puede haberse dado de baja)
+export const activeId = (pid, id) => (id != null && staffActive(pid).some((st) => st.id == id) ? +id : null);

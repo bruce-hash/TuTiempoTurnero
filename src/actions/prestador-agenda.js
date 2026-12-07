@@ -5,7 +5,9 @@ import { money } from "../lib/dinero.js";
 import { $ } from "../lib/dom.js";
 import { TODAY, addDays, dayLabel, dkey, toMin } from "../lib/fechas.js";
 import { ME, pr } from "../lib/prestadores.js";
-import { busy, canMark, cfg, cli, freed, overlaps, slotsFor } from "../lib/turnero.js";
+import { busy, canMark, cfg, cli, freed, overlaps, ranges, slotsFor } from "../lib/turnero.js";
+import { hasTeam, inLane, laneOf, staffCfg, staffName } from "../lib/equipo.js";
+import { canReassign, manualStaff, reassignTo } from "../views/prestador/agenda.js";
 import { errMsg } from "../lib/errores.js";
 import { S } from "../state.js";
 import { store } from "../store.js";
@@ -28,7 +30,7 @@ registerClick("selClose", (ev, el, act) => {
 registerClick("offerGap", (ev, el, act) => {
   const [day, from] = el.dataset.g.split("|");
   el.disabled = true;
-  sendOffer(day, from, el.dataset.z).then((done) => {
+  sendOffer(day, from, el.dataset.z, null, null, el.dataset.st ? +el.dataset.st : null).then((done) => {
     if (!done) {
       el.disabled = false;
     }
@@ -137,7 +139,73 @@ registerClick("manOpen", (ev, el, act) => {
   S.manOpen = true;
   S.blockOpen = false;
   S.manSvc = 0;
+  S.manStaff = null;
   render();
+});
+// F1 (3b-2): la Agenda de todos o de un integrante
+registerClick("aStaff", (ev, el, act) => {
+  S.astaff = el.dataset.id ? +el.dataset.id : null;
+  S.manStaff = null;
+  S.bkStaff = null;
+  S.sel = null;
+  render();
+});
+// quién atiende el turno a mano: cambia los horarios libres (lo escrito queda)
+registerChange("mst", (ev) => {
+  S.manStaff = +ev.target.value;
+  S.manName = ($("#mcl") || {}).value || "";
+  S.manTel = ($("#mtel") || {}).value || "";
+  render();
+});
+registerChange("bkst", (ev) => {
+  S.bkStaff = ev.target.value ? +ev.target.value : "";
+});
+// «Pasárselo a otra persona del equipo» (D68 (5) y (6))
+registerClick("reasOpen", (ev, el, act) => {
+  S.reasOpen = +el.dataset.id;
+  render();
+});
+registerClick("reasClose", (ev, el, act) => {
+  S.reasOpen = null;
+  render();
+});
+registerClick("bReassign", (ev, el, act) => {
+  const booking = store.BOOK.find((item) => item.id === +el.dataset.id);
+  const sid = +(($("#rast") || {}).value || 0);
+  const showErr = (msg) => {
+    const box = $("#raerr");
+    if (box) {
+      box.textContent = msg;
+    }
+  };
+  if (!booking || !canReassign(booking) || !reassignTo(booking).some((st) => st.id === sid)) {
+    return showErr("Ese turno ya no se puede pasar a otra persona.");
+  }
+  const name = staffName(ME(), sid);
+  // lo mismo que controla la base (booking_reassign): dentro de su horario y con ese horario libre en su agenda
+  const start = toMin(booking.time);
+  const end = start + booking.dur;
+  const dow = new Date(booking.date + "T12:00:00").getDay();
+  if (!ranges(staffCfg(ME(), sid), dow).some(([from, to]) => start >= from && end <= to)) {
+    return showErr(`${name} no trabaja en ese horario.`);
+  }
+  const clash = busy(ME(), booking.date).some(
+    (item) => item.id !== booking.id && inLane(ME(), item, sid) && laneOf(ME(), item) != laneOf(ME(), booking) && overlaps(start, end, toMin(item.time), toMin(item.time) + item.dur),
+  );
+  if (clash) {
+    return showErr(`${name} ya tiene algo en ese horario.`);
+  }
+  el.disabled = true;
+  Promise.resolve(LIVE ? api.m.reassignBooking(booking, sid) : null)
+    .then(() => {
+      booking.staff = sid;
+      S.reasOpen = null;
+      toast(`Listo: el turno de ${booking.cliente} ahora es con ${name}.${booking.src === "app" ? " Le avisamos." : ""}`);
+      render();
+    })
+    .catch(() => {
+      el.disabled = false; // saved() ya avisó por qué
+    });
 });
 // 4/11 · Bloque 4: agendar a mano otro día (también desde la ficha del cliente): la agenda pasa a ese día y el
 // formulario sigue abierto con lo que ya se escribió
@@ -150,6 +218,9 @@ registerChange("mday", (ev) => {
   S.manName = ($("#mcl") || {}).value || "";
   S.manTel = ($("#mtel") || {}).value || "";
   S.manSvc = +(($("#msv") || {}).value || 0);
+  if ($("#mst")) {
+    S.manStaff = +$("#mst").value;
+  }
   S.aday = value;
   render();
   const form = $("#fManual");
@@ -185,12 +256,15 @@ registerSubmit("fBlock", (ev) => {
     $("#bkerr").textContent = "La hora de fin tiene que ser posterior a la de inicio.";
     return;
   }
+  // F1: con equipo, de todo el negocio ("") o de una persona (choca solo con sus turnos)
+  const staffSel = $("#bkst");
+  const sid = staffSel && staffSel.value ? +staffSel.value : null;
   const clash = busy(ME(), day).filter(
-    (item) => item.type !== "block" && overlaps(toMin(from), toMin(to), toMin(item.time), toMin(item.time) + item.dur),
+    (item) => item.type !== "block" && inLane(ME(), item, sid) && overlaps(toMin(from), toMin(to), toMin(item.time), toMin(item.time) + item.dur),
   );
   if (clash.length) {
     $("#bkerr").textContent =
-      `Ya tenés ${clash.length} turno${clash.length > 1 ? "s" : ""} en esa franja (${clash.map((item) => item.time).join(", ")}). Cancelalos primero o elegí otro horario.`;
+      `${sid != null ? `${staffName(ME(), sid)} ya tiene` : "Ya tenés"} ${clash.length} turno${clash.length > 1 ? "s" : ""} en esa franja (${clash.map((item) => item.time).join(", ")}). Cancelalos primero o elegí otro horario.`;
     return;
   }
   {
@@ -202,6 +276,7 @@ registerSubmit("fBlock", (ev) => {
       dur: toMin(to) - toMin(from),
       svc: `${from} a ${to} h`,
       cliente: "Horario bloqueado",
+      staff: sid,
       type: "block",
       status: "confirmed",
       paid: 0,
@@ -211,7 +286,8 @@ registerSubmit("fBlock", (ev) => {
     api.m.addBooking(block);
   }
   S.blockOpen = false;
-  toast("Horario bloqueado. Nadie puede reservar en esa franja.");
+  S.bkStaff = null;
+  toast(sid != null ? `Horario bloqueado para ${staffName(ME(), sid)}.` : "Horario bloqueado. Nadie puede reservar en esa franja.");
   render();
   return;
 });
@@ -231,8 +307,15 @@ registerSubmit("fManual", (ev) => {
     $("#merr").textContent = "Escribí el nombre del cliente.";
     return;
   }
+  // F1 · D68 (14): con equipo, quién lo atiende
+  const staffSel = $("#mst");
+  const staff = hasTeam(ME()) ? (staffSel ? +staffSel.value : null) : manualStaff(svc);
+  if (hasTeam(ME()) && staff == null) {
+    $("#merr").textContent = "Elegí quién lo atiende.";
+    return;
+  }
   // 10/11: en un feriado cerrado puede agendar igual (ownAgenda)
-  if (!slotsFor(ME(), day, svc[1], undefined, false, true).list.some((slot) => slot.free && slot.time === time)) {
+  if (!slotsFor(ME(), day, svc[1], undefined, false, true, staff).list.some((slot) => slot.free && slot.time === time)) {
     $("#merr").textContent = "Ese horario se acaba de ocupar. Elegí otro.";
     render();
     return;
@@ -249,6 +332,7 @@ registerSubmit("fManual", (ev) => {
       cliente: client,
       tel: $("#mtel").value.trim(),
       src: "manual",
+      staff: staff,
       type: "local",
       status: "confirmed",
       paid: 0,
@@ -271,7 +355,8 @@ registerSubmit("fManual", (ev) => {
     };
     api.m.upsertClient(client, store.CLIENTS[client]);
   }
-  toast(`Agendado: ${client}, ${dayLabel(day)} ${time}`);
+  S.manStaff = null;
+  toast(`Agendado: ${client}, ${dayLabel(day)} ${time}${hasTeam(ME()) ? ` con ${staffName(ME(), staff)}` : ""}`);
   render();
   return;
 });

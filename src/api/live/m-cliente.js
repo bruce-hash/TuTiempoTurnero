@@ -141,12 +141,14 @@ Object.assign(LM, {
         .eq("kind", kind)
         .eq("period", kind === "month" ? period + "-01" : period),
     ),
-  blockDays: (from, to, reason) =>
+  // F1: staff, los días libres de una persona del equipo (sin él, todo el negocio)
+  blockDays: (from, to, reason, staff) =>
     saved(
       sb.rpc("block_days", {
         p_from: from,
         p_to: to,
         p_reason: reason,
+        p_staff: staff == null ? null : staff,
       }),
     ),
 });

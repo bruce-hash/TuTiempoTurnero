@@ -2,9 +2,10 @@ import { registerClick, registerSubmit } from "./registro.js";
 import { api } from "../api/index.js";
 import { parseWhole } from "../lib/dinero.js";
 import { $ } from "../lib/dom.js";
-import { TODAY, addDays, dkey, nowHM, pad, toMin } from "../lib/fechas.js";
+import { TODAY, addDays, dayLabel, dkey, nowHM, pad, toMin } from "../lib/fechas.js";
 import { ME } from "../lib/prestadores.js";
 import { busy, cfg, isDayBlock, ranges } from "../lib/turnero.js";
+import { inLane, laneOf, staffCfg, staffName } from "../lib/equipo.js";
 import { S } from "../state.js";
 import { store } from "../store.js";
 import { render } from "../ui/render.js";
@@ -30,7 +31,7 @@ registerClick("dbConfirm", (ev, el, act) => {
   if (!ask) {
     return;
   }
-  blockDays(ask.from, ask.to, ask.why);
+  blockDays(ask.from, ask.to, ask.why, ask.staff);
   return;
 });
 registerClick("dbAskNo", (ev, el, act) => {
@@ -49,6 +50,7 @@ registerClick("dbQuick", (ev, el, act) => {
     from: from,
     to: dkey(addDays(+el.dataset.d, from)),
     why: ($("#dbr") || {}).value || "Vacaciones",
+    staff: ($("#dbst") || {}).value ? +$("#dbst").value : null,
   };
   render();
   return;
@@ -114,7 +116,9 @@ registerClick("copyMon", (ev, el, act) => {
 // bloquear días: valida (hasta 92 días, no en el pasado) y, si hay turnos esos días, pide confirmar antes
 registerSubmit("fDayBlock", (ev) => {
   const pid = ME();
-  const conf = cfg(pid);
+  // F1: con equipo, de todo el negocio o de una persona (su horario y sus turnos)
+  const staff = ($("#dbst") || {}).value ? +$("#dbst").value : null;
+  const conf = staff != null ? staffCfg(pid, staff) : cfg(pid);
   const from = $("#dbf").value;
   const to = $("#dbt").value;
   const reason = ($("#dbr").value.trim() || "Día libre").slice(0, 40);
@@ -144,8 +148,8 @@ registerSubmit("fDayBlock", (ev) => {
     if (!ranges(conf, /* @__PURE__ */ new Date(date + "T12:00:00").getDay()).length) {
       continue;
     }
-    const dayBookings = busy(pid, date);
-    if (!dayBookings.some((item) => isDayBlock(item))) {
+    const dayBookings = busy(pid, date).filter((item) => inLane(pid, item, staff));
+    if (!dayBookings.some((item) => isDayBlock(item) && (laneOf(pid, item) == null || laneOf(pid, item) == staff))) {
       openDays.push(date);
       dayBookings.filter((item) => item.type !== "block" && item.type !== "walk" && item.status === "confirmed").forEach((item) =>
         affected.push(item),
@@ -159,18 +163,30 @@ registerSubmit("fDayBlock", (ev) => {
     from: from,
     to: to,
     why: reason,
+    staff: staff,
   };
+  // D68 (4): los días libres de una persona no cancelan turnos: primero se los pasás a otro del equipo o los cancelás
+  if (staff != null && affected.length) {
+    affected.sort((one, other) => (one.date + one.time).localeCompare(other.date + other.time));
+    return showErr(
+      `${staffName(pid, staff)} tiene ${affected.length === 1 ? "un turno" : `${affected.length} turnos`} esos días (${affected
+        .slice(0, 5)
+        .map((item) => `${dayLabel(item.date)} ${item.time}`)
+        .join(", ")}${affected.length > 5 ? "…" : ""}). Pasáselos a otra persona del equipo o cancelalos desde la Agenda, y después bloqueá los días.`,
+    );
+  }
   if (affected.length) {
     S.dbAsk = {
       from: from,
       to: to,
       why: reason,
       list: affected.sort((one, other) => (one.date + one.time).localeCompare(other.date + other.time)),
+      staff: staff,
     };
     render();
     return;
   }
-  blockDays(from, to, reason);
+  blockDays(from, to, reason, staff);
   return;
 });
 // guardar horarios: valida cada día y el happy hour; con errores los marca y no guarda nada

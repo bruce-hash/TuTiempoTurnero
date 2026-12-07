@@ -8,6 +8,7 @@ import { S } from "../state.js";
 import { store } from "../store.js";
 import { notif } from "../ui/toast.js";
 import { ic } from "./iconos.js";
+import { inLane, laneOf, soleStaff, staffCfg } from "./equipo.js";
 
 // Franja horaria de un turno de atención (mañana o tarde).
 export const R = (enabled, start, end) => ({
@@ -122,6 +123,8 @@ export const isDayBlock = (booking) => booking.type === "block" && String(bookin
 // también los vencidos del cliente (un pago que no se completó), y ese horario le quedaba tapado solo a él
 export const busy = (pid, date) =>
   store.BOOK.filter((booking) => booking.pid == pid && booking.date === date && booking.status !== "cancelled" && booking.status !== "expired");
+// F1 · Empleados (3b-2): lo que ocupa el carril de un integrante (sus turnos, sus bloqueos y los de todo el local)
+export const busyLane = (pid, date, sid) => busy(pid, date).filter((booking) => inLane(pid, booking, sid));
 export function overlaps(a1, a2, b1, b2) {
   return a1 < b2 && b1 < a2;
 }
@@ -153,8 +156,11 @@ export function holidayClosed(pid, date) {
 // Horarios de un día para un servicio de `dur` minutos: libres u ocupados (contando el descanso entre turnos) y con
 // el descuento de happy hour. Si el día está cerrado, devuelve el motivo. ownAgenda: el profesional agenda a mano (un
 // feriado cerrado no le impide cargar un turno: lo decide él).
-export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda) {
-  const conf = cfg(pid);
+// staff (F1, 3b-2): el integrante (su horario y su carril, como staff_slot_starts en la base). Sin elegir, el único
+// activo; con equipo y sin elegir, lo de antes (todo el negocio).
+export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda, staff) {
+  const sid = staff != null ? staff : soleStaff(pid);
+  const conf = sid != null ? staffCfg(pid, sid) : cfg(pid);
   const dow = /* @__PURE__ */ new Date(date + "T12:00:00").getDay();
   if (!conf.on) {
     return {
@@ -171,7 +177,8 @@ export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda) {
       list: [],
     };
   }
-  if (busy(pid, date).some((booking) => isDayBlock(booking) || booking.dayBlock)) {
+  // vacaciones del local, o del integrante (sin integrante, solo las del local cierran el día)
+  if (busyLane(pid, date, sid).some((booking) => (isDayBlock(booking) || booking.dayBlock) && (sid != null || laneOf(pid, booking) == null))) {
     return {
       closed: true,
       reason: "El profesional no atiende este día",
@@ -195,7 +202,7 @@ export function slotsFor(pid, date, dur, ignoreId, anyDate, ownAgenda) {
   }
   const now = NOW();
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const taken = busy(pid, date).filter((booking) => booking.id !== ignoreId);
+  const taken = busyLane(pid, date, sid).filter((booking) => booking.id !== ignoreId);
   // D31 (V3): los horarios empiezan en la apertura y se suceden cada "duración del servicio". Si un turno ya tomado (o
   // un bloqueo) corta la secuencia, vuelve a arrancar donde termina ese turno. La misma cuenta que slot_starts en la base.
   // Los turnos tomados se muestran como ocupados, a su hora. C39: sin descanso entre turnos.
