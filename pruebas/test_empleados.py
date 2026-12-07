@@ -359,6 +359,62 @@ q("select notify_booking(%s, 'conf')", (b20,))
 ok("{profesional} en los mensajes del negocio es el nombre de quien atiende",
    one("select body from client_messages where kind = 'conf' and ref = %s", (str(b20),)) == "Te atiende Lu Spa en Lu Spa")
 
+# ---------- parte 2c-2: vacaciones y ofertas por integrante (D68 (4), (13)) ----------
+def dday(n): return dt.datetime.now(TZ).date() + dt.timedelta(days=n)
+blk = lambda f, t, staff, uid=own4: q("select block_days(%s, %s, 'Vacaciones', %s)", (f, t, staff), uid=uid)
+vac = lambda d, staff: q("select starts_at, ends_at from bookings where provider_id = %s and source = 'block' and service_name like '🏖️%%' "
+                         "and staff_id is not distinct from %s and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s order by starts_at", (pid4, staff, d))
+fr = lambda staff, d, dur=30: q("select staff_slot_starts(%s, %s, %s, %s)", (pid4, staff, d, dur))
+bc = manual(pid4, own4, at(3, 10), staff=juli)[0][0]
+e = blk(dday(3), dday(4), juli)
+ok("vacaciones de un integrante con turnos confirmados: no bloquea nada y devuelve la lista",
+   err(e, "staff_has_bookings") and [x["id"] for x in json.loads(e.diag.message_detail)] == [bc] and vac(dday(3), juli) == [], e)
+q("update bookings set status = 'cancelled_provider' where id = %s", (bc,))
+bh = one("insert into bookings (provider_id, client_id, client_name, service_id, service_name, source, status, starts_at, ends_at, staff_id, hold_expires_at) "
+         "values (%s, %s, 'Ana', %s, 'Esmaltado', 'app', 'hold', %s, %s, %s, now() + interval '10 minutes') returning id",
+         (pid4, cli, sa, at(3, 12), at(3, 12, 30), juli))
+q("insert into bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price) values (%s, 'Bloqueado', 'Trámite', 'block', 'confirmed', %s, %s, 0)",
+  (pid4, at(4, 10), at(4, 11)))
+r = blk(dday(3), dday(4), juli)
+ok("sin turnos, cierra sus días y vencen sus reservas en pago (no cancela nada)",
+   not isinstance(r, Exception) and r[0][0] == {"blocked": 2, "cancelled": []}
+   and one("select status from bookings where id = %s", (bh,)) == "expired", r)
+ok("su día queda cerrado y el de los demás sigue abierto",
+   fr(juli, dday(3)) == [] and len(fr(tit4, dday(3))) > 0 and len(vac(dday(3), juli)) == 1)
+ok("su bloqueo no pisa los bloqueos del local: queda en dos partes",
+   [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in vac(dday(4), juli)] == [("08:00", "10:00"), ("11:00", "21:00")],
+   vac(dday(4), juli))
+r = blk(dday(3), dday(3), juli)
+ok("repetirlo no duplica nada", not isinstance(r, Exception) and r[0][0]["blocked"] == 0 and len(vac(dday(3), juli)) == 1, r)
+ok("un integrante de otro negocio, no", err(blk(dday(3), dday(3), mia), "bad_staff"))
+r = blk(dday(3), dday(3), None)
+ok("las vacaciones de todo el local cierran el día para todos (y reemplazan las del integrante)",
+   not isinstance(r, Exception) and len(vac(dday(3), None)) == 1 and vac(dday(3), juli) == []
+   and fr(juli, dday(3)) == [] and fr(tit4, dday(3)) == [], r)
+dow7 = int(dday(7).strftime("%w"))
+q("select staff_hours_save(%s, true, %s)", (juli, json.dumps([{"dow": dow7, "shift": 1, "opens": "06:00", "closes": "09:00"}])), uid=own4)
+blk(dday(7), dday(7), None)
+ok("el día del local va desde el primer horario de cualquiera (horario propio incluido)",
+   [(a.astimezone(TZ).strftime("%H:%M"), b.astimezone(TZ).strftime("%H:%M")) for a, b in vac(dday(7), None)] == [("06:00", "21:00")], vac(dday(7), None))
+q("select staff_hours_save(%s, false, '[]')", (juli,), uid=own4)
+
+# ofertas
+q("insert into follows (user_id, provider_id) values (%s, %s)", (cli, pid4), uid=cli)
+offer = lambda h, staff: q("select offer_slot(%s, %s, %s, %s)", (at(9, h), at(9, h, 30), cli, staff), uid=own4)
+ok("con más de un integrante, la oferta dice de quién", err(q("select offer_slot(%s, %s, %s)", (at(9, 10), at(9, 10, 30), cli), uid=own4), "staff_required"))
+r = offer(10, tit4)
+mm = one("select my_messages()", uid=cli)
+o1 = [x for x in mm if x["kind"] == "offer" and x["provider_id"] == pid4]
+ok("la oferta de un integrante lleva su nombre y la bandeja lo trae para reservar con él",
+   not isinstance(r, Exception) and len(o1) == 1 and "con Vero Uñas." in o1[0]["body"]
+   and (o1[0]["slot"]["staff_id"], o1[0]["slot"]["staff_name"]) == (tit4, "Vero Uñas"), (r, o1))
+ok("el mismo horario se puede ofrecer con otro integrante, pero no dos veces con el mismo",
+   not isinstance(offer(10, juli), Exception) and err(offer(10, juli), "offer_repeated"))
+manual(pid4, own4, at(9, 12), staff=juli)
+ok("se mira el carril del integrante: ocupado para él, libre para otro",
+   err(offer(12, juli), "offer_taken") and not isinstance(offer(12, tit4), Exception))
+ok("un integrante de otro negocio, no", err(offer(14, mia), "bad_staff"))
+
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))
 ok("otro dueño no ve los integrantes ajenos ni sus servicios",
