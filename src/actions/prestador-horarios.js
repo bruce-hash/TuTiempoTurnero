@@ -60,7 +60,8 @@ registerClick("dbDel", (ev, el, act) => {
   const blocks = store.BOOK.filter((booking) => ids.includes(booking.id));
   store.BOOK = store.BOOK.filter((booking) => !ids.includes(booking.id));
   blocks.forEach((block) => api.m.delBooking(block));
-  toast(`Desbloqueaste ${blocks.length} día${blocks.length > 1 ? "s" : ""}.`);
+  const days = new Set(blocks.map((block) => block.date)).size;   // un día puede estar en partes (H39)
+  toast(`Desbloqueaste ${days} día${days > 1 ? "s" : ""}.`);
   render();
   return;
 });

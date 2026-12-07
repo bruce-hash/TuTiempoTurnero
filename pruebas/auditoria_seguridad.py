@@ -222,6 +222,7 @@ per_account = []
 days = sorted({next_weekday(n) for n in range(3, 12)})[:3]   # tres días hábiles distintos
 for i in range(3):
     u = mkuser(f"acapara{i}@test.ar", "Acaparador")
+    q("update auth.users set created_at = now() where id = %s", (u,))   # cuentas recién creadas (las de prueba nacen con 30 días)
     mine = 0
     for j in range(6):
         t = dt.datetime.combine(days[i], dt.time(15, 0), TZ) + dt.timedelta(minutes=30 * j)
@@ -230,6 +231,7 @@ for i in range(3):
             mine += 1
     per_account.append(mine)
 ok("una cuenta no tiene más de 5 reservas sin pagar a la vez (too_many_holds)", max(per_account) <= 5)
+ok("D62: las cuentas nuevas no tienen más de 3 reservas sin pagar a la vez en un negocio", held <= 3)
 finding("S04", f"3 cuentas nuevas bloquean {held} horarios de 30 min sin pagar (10 minutos cada vez, renovables)", held >= 15)
 
 print("\n# 7. Dinero: el cliente no elige montos")
@@ -242,6 +244,9 @@ ok("nadie con sesión confirma pagos", err(q("select confirm_payment(array[%s]::
 
 print("\n# 8. S11: el prestador verificado cambia su nombre sin revisión")
 ren = q("update providers set name='Soporte TuTiempo' where id=%s returning name", (honest,), uid=honest_u)
+ok("D65: el nombre «Soporte TuTiempo» se rechaza", err(ren, "name_not_allowed"))
+q("update providers set name='Peluquería Honesta Centro' where id=%s", (honest,), uid=honest_u)
+ok("D65: un cambio de nombre de un prestador aprobado queda para el admin", one("select count(*) from provider_name_changes where provider_id=%s", (honest,)) == 1)
 finding("S11", "un prestador ya verificado se renombra 'Soporte TuTiempo' y sigue activo",
         not err(ren) and len(ren) == 1 and one("select status from providers where id=%s", (honest,)) == "active")
 q("update providers set name='Peluquería Honesta' where id=%s", (honest,))
@@ -290,7 +295,7 @@ n17 = one("select count(*) from expenses where provider_id=%s and concept='Viejo
 finding("S17", f"un gasto fijo desde 1900 crea {n17} filas de una vez (sin límite hacia atrás ni tope de gastos fijos)", not err(r) and n17 > 100)
 q("delete from expenses where provider_id=%s", (evil,)); q("delete from fixed_expenses where provider_id=%s", (evil,))
 # S18: el tope de 500 registros por hora de mp_webhook_events lo llenan avisos falsos
-q("select mp_webhook_event('falso-' || g, null, null, 'bad_signature') from generate_series(1, 500) g")
+q("insert into mp_webhook_events (mp_payment_id, reason, last_at) select 'falso-' || g, 'bad_signature', now() from generate_series(1, 500) g")   # 500 filas de rechazos
 q("select mp_webhook_event('P-REAL', %s, null, 'unknown_provider')", (honest,))
 finding("S18", "500 avisos falsos de Mercado Pago en una hora tapan el registro de los reales en «Para revisar»",
         one("select count(*) from mp_webhook_events where mp_payment_id='P-REAL'") == 0)

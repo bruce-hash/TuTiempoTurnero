@@ -442,9 +442,21 @@ aceptado los términos. Ahora el código es solo para cuentas que ya existen (`s
 lo mismo exista o no ("Si X tiene cuenta, le llega un código"), sin mostrar el error de Supabase: nadie puede averiguar qué
 emails tienen cuenta. Lo prueba el e2e (un email sin cuenta no crea nada y ve el mismo mensaje).
 
-### H39 · Media · Cerrar el local un día con turnos ya atendidos falla (abierto; se arregla después de 3b)
+### H39 · Media · Cerrar el local un día con turnos ya atendidos falla (cerrado el 7/12)
 `block_days` (Vacaciones o un feriado que se cierra) pone el 🏖️ del local de la primera a la última hora del día. Si ese día
 ya hay turnos atendidos (`done`, por ejemplo cerrar *hoy* a la tarde), el bloqueo choca con ellos en la no superposición
 (`bookings_no_overlap_lane`) y toda la llamada falla: el local no se puede cerrar ese día. Viene de antes de F1. Arreglo
 previsto: el 🏖️ del local cubre el día menos lo ya atendido (como ya hace el de un integrante, en partes) y la prueba en
 `test_empleados.py`. Pedido de Bruno (7/12): después del frontend de empleados (3b).
+**Arreglo (7/12):** `20261207233000_cerrar_con_atendidos.sql`: el 🏖️ del local cubre el día menos lo que sigue ocupado
+(lo atendido), en partes; `bookings_block_reopen` ya esperaba a que no quede ninguna parte ese día. La demo hace lo mismo
+y «Próximos días bloqueados» cuenta días, no partes. Pruebas en `test_empleados.py` (fallan sin el arreglo).
+
+### H40 · Arreglos de Mercado Pago antes de las cuentas secundarias (R-D1, R-Q1, R-T3; cerrados el 7/12, D69)
+- **R-D1** (alta): la limpieza de llaves (`purge_mp_accounts`) no borra la de una cuenta con un cobro que `mp-reconcile`
+  todavía consulta (`mp_checkouts` sin cerrar, hasta 3 días), ni, si el cobro es viejo y no dice la cuenta, la de una cuenta
+  del mismo negocio. Migración `20261207230000_mp_purga_cobros_abiertos.sql`; prueba en `test_cobros.py`.
+- **R-Q1** (media): `mp-reconcile` sigue preguntando con las otras cuentas del negocio hasta encontrar el pago (antes paraba
+  en la primera que respondía, aunque no lo tuviera). Prueba en `pruebas/funciones/funciones.ts`.
+- **R-T3** (baja-media): `mp-refunds` renueva primero las llaves que cobran y las que vencen antes, hasta 60 por corrida, y
+  deja afuera las de solo devoluciones que ya vencieron con un error (su refresh_token no sirve). Prueba en `funciones.ts`.
