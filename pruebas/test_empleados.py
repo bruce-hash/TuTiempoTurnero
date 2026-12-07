@@ -102,6 +102,7 @@ ok("dos turnos a la misma hora en un negocio de una persona siguen chocando", er
 
 # ---------- un segundo integrante (las funciones del panel llegan en la parte 2) ----------
 pablo = one("insert into provider_staff (provider_id, name, sort) values (%s, 'Pablo', 1) returning id", (pid,))
+q("insert into service_staff select id, %s, %s from services where provider_id = %s on conflict do nothing", (pablo, pid, pid))   # hace todo
 sv2 = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Barba', 30, 5000) returning id", (pid,), uid=owner)
 ok("con equipo, un servicio nuevo va a todos los integrantes activos (D68 (10))",
    sorted(r[0] for r in q("select staff_id from service_staff where service_id = %s", (sv2,))) == sorted([tit, pablo]))
@@ -414,6 +415,56 @@ manual(pid4, own4, at(9, 12), staff=juli)
 ok("se mira el carril del integrante: ocupado para él, libre para otro",
    err(offer(12, juli), "offer_taken") and not isinstance(offer(12, tit4), Exception))
 ok("un integrante de otro negocio, no", err(offer(14, mia), "bad_staff"))
+
+# ---------- parte 3: reservar con un integrante (D50, D55, D56, D68 (11)) ----------
+own5 = mkuser("eq@emp.ar", "Equipo")
+pid5, acc5 = negocio(own5, "Estudio Equipo", "30111005", "2284 5")
+tit5 = one("select id from provider_staff where provider_id = %s and is_default", (pid5,))
+svA = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Corte', 30, 10000) returning id", (pid5,), uid=own5)
+svB = one("insert into services (provider_id, category_id, name, duration_min, price) values (%s, 'b', 'Color', 60, 30000) returning id", (pid5,), uid=own5)
+caro = one("select (staff_save(null, 'Caro', 1, %s))->>'id'", ([svA, svB],), uid=own5); caro = int(caro)
+dani = one("select (staff_save(null, 'Dani', 2, %s))->>'id'", ([svA, svB],), uid=own5); dani = int(dani)
+q("select service_staff_set(%s, %s)", (svB, [caro, dani]), uid=own5)
+cl = [mkuser(f"c{i}@emp.ar", f"Cliente {i}") for i in range(8)]
+D = 10
+def book(c, sv, hh, mm=0, staff=None, d=D, weeks=0, extra=0):
+    return q("select book_slot(%s, %s, %s, %s, 'mp', '{}', '{}', %s)", (sv, at(d, hh, mm), weeks, extra, staff), uid=c)
+def got(r): return r[0][0] if not isinstance(r, Exception) else r
+r1 = got(book(cl[0], svA, 10))
+ok("«Cualquiera»: si la principal hace el servicio y está libre, es suyo (D55)",
+   isinstance(r1, dict) and (r1["staff_id"], r1["staff_name"]) == (tit5, "Estudio Equipo")
+   and one("select staff_id from bookings where id = %s", (r1["booking_ids"][0],)) == tit5, r1)
+ok("en F1 ningún turno trae cuenta que cobra (null = la principal, D50)",
+   one("select charge_account_id from bookings where id = %s", (r1["booking_ids"][0],)) is None)
+r2 = got(book(cl[1], svA, 10)); r3 = got(book(cl[2], svA, 10))
+ok("con la principal ocupada y empate de minutos, quien se sumó antes; después, el siguiente",
+   isinstance(r2, dict) and isinstance(r3, dict) and (r2["staff_id"], r3["staff_id"]) == (caro, dani), (r2, r3))
+ok("con todos ocupados, el horario no está", err(book(cl[3], svA, 10), "slot_not_available"))
+ok("eligiendo a alguien ocupado, tampoco", err(book(cl[3], svA, 10, staff=caro), "slot_not_available"))
+rc = got(book(cl[3], svA, 11, staff=caro))
+ok("eligiendo a alguien libre, es suyo", isinstance(rc, dict) and rc["staff_id"] == caro, rc)
+r5 = got(book(cl[4], svB, 17, 30))   # los horarios siguen donde termina cada turno (D31)
+ok("si la principal no hace el servicio, el que tiene menos minutos ocupados ese día (D56)",
+   isinstance(r5, dict) and r5["staff_id"] == dani, r5)
+r6 = got(book(cl[5], svB, 19, 30))
+ok("…y el orden se recalcula con cada reserva (ahora tiene menos el otro)", isinstance(r6, dict) and r6["staff_id"] == caro, r6)
+ok("la principal que no hace el servicio no se elige ni a mano", err(book(cl[6], svB, 16, staff=tit5), "staff_unavailable"))
+ok("un integrante de otro negocio, no", err(book(cl[6], svA, 16, staff=tit4), "bad_staff"))
+q("update provider_staff set active = false where id = %s", (dani,))
+ok("un integrante inactivo, no", err(book(cl[6], svA, 16, staff=dani), "staff_unavailable"))
+q("update provider_staff set active = true where id = %s", (dani,))
+manual(pid5, own5, at(D + 7, 15), staff=tit5)
+rs = got(book(cl[6], svA, 15, weeks=1, extra=2))
+ok("una serie va toda con el mismo integrante: si ese día está ocupado, ese turno se saltea (D68 (11))",
+   isinstance(rs, dict) and rs["skipped"] == 1 and len(rs["booking_ids"]) == 2
+   and q("select distinct staff_id from bookings where id = any(%s)", (rs["booking_ids"],)) == [(tit5,)], rs)
+ok("con un solo integrante, book_slot sin elegir sigue igual que siempre",
+   isinstance(got(q("select book_slot(%s, %s)", (sv3, at(30, 9)), uid=cl[7])), dict)
+   if one("select count(*) from provider_staff where provider_id = %s and active", (pid3,)) == 1 else True)
+ok("las funciones internas de la reserva no las llama nadie de afuera",
+   not any(one("select has_function_privilege(%s, %s, 'execute')", (r, fn)) for r in ("anon", "authenticated", "service_role")
+           for fn in ("public.staff_candidates(bigint,bigint,timestamp,int)",
+                      "public.charge_account_for(bigint,bigint,boolean,bigint,timestamptz,timestamptz,bigint)")))
 
 # ---------- permisos ----------
 ok("el dueño ve sus integrantes", sorted(r[0] for r in q("select id from provider_staff", uid=owner)) == sorted([tit, pablo]))

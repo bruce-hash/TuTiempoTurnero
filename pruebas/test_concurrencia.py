@@ -249,5 +249,42 @@ for k in range(8):
 ok("g) pago tardío y reserva nueva a la vez (8 veces): un solo turno por horario y el pago siempre con turno o con devolución",
    not bad, bad)
 
+# ---------- F1 · «Cualquiera» con dos integrantes (D55: si el elegido se ocupa en ese instante, el siguiente) ----------
+tit = one("select id from provider_staff where provider_id = %s and is_default", (pid,))
+st2 = one("insert into provider_staff (provider_id, name, sort) values (%s, 'Segunda', 1) returning id", (pid,))
+q("insert into service_staff values (%s, %s, %s)", (sv, st2, pid))
+fresh = [mkuser(f"eq{i}@conc.ar", f"Equipo {i}") for i in range(N + 2)]
+start = at(9, 10)
+a = Tx(uid=fresh[0]); b = Tx(uid=fresh[1])
+ra = a.run("select book_slot(%s, %s)", (sv, start))
+th, out = in_thread(lambda: b.run("select book_slot(%s, %s)", (sv, start)))
+blocked = wait_blocked(b.pid, a.pid)
+a.end(commit=True)
+th.join()
+rb = out["r"]; b.end(commit=not isinstance(rb, Exception))
+ok("«Cualquiera»: la segunda espera a la primera (la principal) y, al ocuparse, queda con la otra integrante",
+   code(ra) == "ok" and blocked and code(rb) == "ok"
+   and one("select staff_id from bookings where id = %s", (rb["booking_ids"][0],)) == st2
+   and one("select staff_id from bookings where id = %s", (ra["booking_ids"][0],)) == tit, (code(ra), blocked, code(rb)))
+start = at(9, 11)
+results = [None] * N
+barrier = threading.Barrier(N)
+
+
+def attempt_team(i):
+    tx = Tx(uid=fresh[i + 2])
+    barrier.wait()
+    r = tx.run("select book_slot(%s, %s)", (sv, start))
+    results[i] = code(r)
+    tx.end(commit=not isinstance(r, Exception))
+
+
+ths = [threading.Thread(target=attempt_team, args=(i,)) for i in range(N)]
+[t.start() for t in ths]; [t.join() for t in ths]
+ok(f"{N} reservas «Cualquiera» a la vez con dos integrantes: ganan exactamente dos, una por carril",
+   results.count("ok") == 2 and results.count("slot_taken") + results.count("slot_not_available") == N - 2
+   and sorted(r[0] for r in q("select staff_id from bookings where provider_id = %s and starts_at = %s and status in ('hold','confirmed')", (pid, start))) == sorted([tit, st2]),
+   results)
+
 print("TODO OK" if not F else f"{F} FALLAS")
 sys.exit(1 if F else 0)

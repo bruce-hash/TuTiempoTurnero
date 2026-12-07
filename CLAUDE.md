@@ -118,6 +118,11 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     `staff_has_bookings` con la lista y no bloquea; si no, vencen sus reservas en pago y su 🏖️ va en su carril sin pisar los
     bloqueos del local; nunca cancela) y `offer_slot(..., p_staff)` (una oferta es de un integrante; sin elegir, el único
     activo, si no `staff_required`; `my_messages` trae `slot.staff_id`/`staff_name`).
+    Parte 3 (reserva): `book_slot(..., p_staff)` → `book_slot_core` con integrante: uno elegido (activo y que haga el
+    servicio: `bad_staff`/`staff_unavailable`) o «Cualquiera» con `staff_candidates` (D55/D56: la principal si hace el
+    servicio y está libre; si no, menos minutos ocupados ese día y después el orden de alta; si se ocupa en ese instante,
+    el siguiente). Una serie va toda con el mismo (D68 (11)). `charge_account_for` es la única que decide la cuenta que
+    cobra (`bookings.charge_account_id`; en F1 null = la principal).
     Pruebas en `pruebas/test_empleados.py`.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
