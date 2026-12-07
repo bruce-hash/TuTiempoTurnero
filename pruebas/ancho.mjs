@@ -131,6 +131,14 @@ for (const [name, viewport] of WIDTHS) {
     await check(`perfil · ${tab}`);
   }
   await page.evaluate(() => { S.ptab = "svc"; render(); });
+  // 3b-3: con equipo (nombres largos), «Lo hacen» y «¿Con quién?»
+  await page.evaluate(() => {
+    const pid = S.pid;
+    staffAll(pid)[0].name = "Mariana Gómez Etcheverry";
+    store.STAFF[pid].push({ id: pid * 100 + 2, name: "Lucía Fernández de la Torre", def: false, on: true, own: false, sort: 1, svcs: pr(pid).svcs.map((svc) => skey(svc)), days: null });
+    render();
+  });
+  await check("perfil · con quién");
   // cliente: reservar, turno confirmado, mis turnos, mi perfil
   await page.click("[data-quick]");
   await wait(200);
@@ -202,7 +210,10 @@ for (const [name, viewport] of WIDTHS) {
   // 3b-2: con una persona más, la Agenda por integrante (Todos y una), agendar con «Lo atiende», bloquear «Para» y pasar el turno
   await page.click("[data-act=eqAdd]");
   await page.fill("#eqn", "Lucía Fernández de la Torre");
-  await page.fill("#eqmy", "Mariana Gómez Etcheverry");
+  // (si el perfil del cliente ya le armó equipo a este negocio, no vuelve a preguntar «¿Vos también atendés?»)
+  if (await page.locator("#eqmy").count()) {
+    await page.fill("#eqmy", "Mariana Gómez Etcheverry");
+  }
   await page.click("#fEquipo [type=submit]");
   await wait(300);
   await page.click("[data-btab=agenda]");

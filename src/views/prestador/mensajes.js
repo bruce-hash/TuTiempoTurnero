@@ -10,6 +10,7 @@ import { STORE } from "./panel.js";
 import { ic } from "../../ui/iconos.js";
 
 import { MSG_DEF } from "../../lib/mensajes-def.js";
+import { hasTeam, staffActive } from "../../lib/equipo.js";
 export { MSG_DEF };
 store.MSGS = MSG_DEF();
 // mensajes listos para mandar a los clientes: [clave, título, texto]
@@ -119,7 +120,9 @@ export function fillMsg(text) {
     .replace(/{dia}/g, "jueves 16")
     .replace(/{hora}/g, "18:30")
     .replace(/{direccion}/g, pr(ME()).addr)
-    .replace(/{link}/g, myLink());
+    .replace(/{link}/g, myLink())
+    // F1 (D68 (15)): quién lo atiende, como lo cargó el negocio (sin equipo, el negocio)
+    .replace(/{profesional}/g, hasTeam(ME()) ? staffActive(ME())[0].name : pr(ME()).name);
 }
 export function vMensajes() {
   return `<div class="panel"><p class="lbl">${ic("campana")} Avisos automáticos en la app</p><p class="note" style="text-align:left;margin:-2px 0 10px">Les llegan solos a tus clientes como notificación en TuTiempo. El pedido de reseña también sale solo, 2 horas después de cada turno atendido.</p>
@@ -130,7 +133,7 @@ export function vMensajes() {
      ) => msg.k === "rev" ? "" : `<li><div class="m-h"><label class="chk" style="margin:0"><input type="checkbox" data-mon="${index}" ${msg.on ? "checked" : ""}> <b>${msg.t}</b></label><button class="lnk" data-act="mEdit" data-i="${index}">${S.mEdit === index ? "Cerrar" : "Ver / editar"}</button></div><span class="hint">${msg.cuando}</span>
     ${
       S.mEdit === index
-        ? `<div class="m-ed"><div class="f"><label for="mtx${index}">Texto</label><textarea id="mtx${index}">${esc(msg.txt)}</textarea><span class="hint">Podés usar {nombre}, {barberia}, {dia}, {hora}, {direccion}, {link}</span></div>
+        ? `<div class="m-ed"><div class="f"><label for="mtx${index}">Texto</label><textarea id="mtx${index}">${esc(msg.txt)}</textarea><span class="hint">Podés usar {nombre}, {barberia}, {dia}, {hora}, {direccion}, {link}${hasTeam(ME()) ? ", {profesional} (quién lo atiende)" : ""}</span></div>
       <div class="ntf"><div class="ntf-b"><span class="ntf-i">${ic("campana")}</span><span><b>${esc(pr(ME()).name)}</b> <small>ahora · TuTiempo</small><span class="ntf-t">${esc(fillMsg(msg.txt))}</span></span></div></div>
       <button class="btn btn-pri btn-block" data-act="mSave" data-i="${index}">Guardar mensaje</button></div>`
         : ""

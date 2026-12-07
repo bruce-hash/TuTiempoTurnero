@@ -682,6 +682,24 @@ async function turnoConMargen(p) {
       await pg.fill("#bkf", "19:00"); await pg.fill("#bkt", "20:00"); await pg.click("#fBlock [type=submit]");
       ok("3b-2: un bloqueo de horario solo para Lucía", await until("select staff_id from bookings where source = 'block' and provider_id = $1 and staff_id is not null", [pidS], (r) => r.length === 1 && +r[0].staff_id === +idL));
       await q("delete from bookings where client_name = 'Pedro F1' or (source = 'block' and provider_id = $1 and staff_id is not null)", [pidS]);
+      // 3b-3 · el cliente (sin sesión): «Lo hacen», «¿Con quién?», los horarios de Lucía y la reserva pendiente con ella
+      {
+        const cctx = await b.newContext({ viewport: { width: 400, height: 900 } }); const pc3 = await cctx.newPage(); pc3.on("pageerror", (e) => errs.push(e.message));
+        await pc3.goto(BASE + "/p/" + pidS); await pc3.waitForSelector(".svci"); await pc3.waitForTimeout(400);
+        // Lucía hace un solo servicio (el primero de su ficha): ese dice «Lo hacen Sofía y Lucía» y los otros «Lo hace Sofía»
+        const whos = await pc3.locator(".svci .svc-who").allTextContents();
+        ok("3b-3: el perfil dice quién hace cada servicio", whos.filter((t) => t === "Lo hacen Sofía y Lucía").length === 1 && whos.filter((t) => t === "Lo hace Sofía").length === whos.length - 1, JSON.stringify(whos));
+        await pc3.click(".svci:has-text('Lucía')"); await pc3.waitForTimeout(300);
+        ok("3b-3: «¿Con quién?» con Cualquiera, Sofía y Lucía", (await pc3.locator(".conq button").allTextContents()).join("|") === "Cualquiera|Sofía|Lucía",
+           (await pc3.locator(".conq button").allTextContents()).join("|"));
+        await pc3.click(".conq button:has-text('Lucía')"); await pc3.waitForTimeout(300);
+        const days = await pc3.evaluate(() => [...document.querySelectorAll(".wk .wd:not([disabled])")].map((d) => new Date(d.dataset.day + "T12:00:00").getDay()));
+        ok("3b-3: con Lucía, solo los martes", days.length > 0 && days.every((d) => d === 2), JSON.stringify(days));
+        await pc3.click(".wk .wd:not([disabled]) >> nth=0"); await pc3.waitForTimeout(200);
+        await pc3.click(".slot[data-slot] >> nth=0"); await pc3.click("[data-act=reservarT]"); await pc3.waitForTimeout(400);
+        ok("3b-3: sin sesión, el ticket de la reserva dice «con Lucía»", (await pc3.locator(".tk").innerText().catch(() => "")).includes("con Lucía"));
+        await cctx.close();
+      }
       await pg.click(".agstaff button:has-text('Todos')"); await wait(200);
       await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
     }

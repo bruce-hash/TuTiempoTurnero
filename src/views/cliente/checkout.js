@@ -7,6 +7,7 @@ import { RUBRO } from "../../lib/rubros.js";
 import { PREP, selAdds, selDur, selPrice } from "../../lib/servicios.js";
 import { intakeQuestions } from "../../lib/preguntas.js";
 import { cfg, happyAt, priceAt, seriesDates, slotsFor, uname } from "../../lib/turnero.js";
+import { conQuien, staffName } from "../../lib/equipo.js";
 import { S } from "../../state.js";
 import { myStamps, stampGoal } from "../../ui/sellos.js";
 import { ic } from "../../ui/iconos.js";
@@ -34,6 +35,14 @@ function intakeBox(prov, cat) {
              .join("")}</div></div>`,
      )
      .join("")}</div>`;
+}
+// F1: con quién (la elegida en «¿Con quién?», o «Cualquiera»: la base elige y se ve en Mis turnos)
+function withWhom(prov, svc) {
+  const who = conQuien(prov, svc);
+  if (who === undefined) {
+    return "";
+  }
+  return `<div class="hint conq-co">${ic("perfil")} ${typeof who == "number" ? `Con ${esc(staffName(prov.id, who))}` : "Con quien esté libre (lo ves en Mis turnos)"}</div>`;
 }
 export function vCheckoutTurno() {
   const prov = pr(S.pid);
@@ -74,7 +83,7 @@ export function vCheckoutTurno() {
   const rep = S.rep || 0;
   // los próximos 3 turnos de la serie: los ocupados se saltean
   const series = (rep ? seriesDates(S.slot.date, rep, 3) : []).map((date) => {
-    const free = slotsFor(prov.id, date, dur, null, true).list.some((slot) => slot.free && slot.time === S.slot.time);
+    const free = slotsFor(prov.id, date, dur, null, true, false, conQuien(prov)).list.some((slot) => slot.free && slot.time === S.slot.time);
     const seriesPrice = priceAt(prov.id, base, date, S.slot.time);
     return {
       k: date,
@@ -152,7 +161,7 @@ export function vCheckoutTurno() {
    <div class="co-main">
    <h1 class="h1">Confirmá tu turno</h1>
    <div class="panel turnocard"><div class="tdate"><span>${esc(dayLabel(S.slot.date, true))}</span><b>${S.slot.time}</b></div>
-    <div><b>${esc(svc[0])}</b>${adds.length ? `<div class="hint">+ ${adds.map((addon) => esc(addon[0])).join(" · ")}</div>` : ""}<div class="hint">${dur} min · ${esc(prov.name)}</div><div class="hint">${ic("ubicacion")} ${esc(prov.addr)}</div></div></div>
+    <div><b>${esc(svc[0])}</b>${adds.length ? `<div class="hint">+ ${adds.map((addon) => esc(addon[0])).join(" · ")}</div>` : ""}<div class="hint">${dur} min · ${esc(prov.name)}</div>${withWhom(prov, svc)}<div class="hint">${ic("ubicacion")} ${esc(prov.addr)}</div></div></div>
    ${PREP(prov, svc) ? `<div class="panel prepbox"><b>Antes de venir</b><p>${esc(PREP(prov, svc))}</p></div>` : ""}
    ${intakeBox(prov, cat)}
    ${

@@ -4,6 +4,7 @@ import { pr } from "../lib/prestadores.js";
 import { catInfo } from "../lib/rubros.js";
 import { svcByKey } from "./sellos.js";
 import { ic } from "./iconos.js";
+import { staffName } from "../lib/equipo.js";
 
 // Ingreso y registro: el ticket de la acción que pidió ingresar (S.pending), arriba de la ventana. Talón a la izquierda
 // (día, fecha y hora) separado por una línea punteada, como un ticket de turno; a la derecha, qué, dónde y lo que pasa al
@@ -22,7 +23,7 @@ export function ticket(pending) {
   if (pending.a === "reservar") {
     const svc = svcByKey(prov, pending.svc);
     return `<div class="tk" data-ticket="reservar"><div class="tk-stub"><small>${day(pending.day)}</small><b>${dm(pending.day)}</b><span>${esc(pending.time)}</span></div>
-     <div class="tk-info"><b>${svc ? `${esc(svc[0])} · ${svc[1]} min` : "Tu turno"}</b><span>${where}</span><em>Al ingresar seguís directo al pago</em></div></div>`;
+     <div class="tk-info"><b>${svc ? `${esc(svc[0])} · ${svc[1]} min` : "Tu turno"}</b><span>${where}${pending.con && staffName(prov.id, pending.con) ? ` · con ${esc(staffName(prov.id, pending.con))}` : ""}</span><em>Al ingresar seguís directo al pago</em></div></div>`;
   }
   if (pending.a === "lista") {
     return `<div class="tk" data-ticket="lista"><div class="tk-stub"><small>${day(pending.day)}</small><b>${dm(pending.day)}</b><span>${ic("campana")}</span></div>

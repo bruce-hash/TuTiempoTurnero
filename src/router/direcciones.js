@@ -86,6 +86,8 @@ function describeClient(view) {
           servicio: svc ? skey(svc) : null,
           dia: S.slot && S.slot.date,
           hora: S.slot && S.slot.time,
+          // F1: con quién eligió (sin elegir, «Cualquiera»: no va)
+          con: prov && S.staffPick && S.staffPick.pid == prov.id && S.staffPick.id != null ? S.staffPick.id : null,
           reprogramar: S.reprog,
         }),
         key: `reservar:${S.pid}`,

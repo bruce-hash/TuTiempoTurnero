@@ -7,7 +7,8 @@ import { dayLabel } from "../../lib/fechas.js";
 import { FOLLOW, avatar, noSlots, ph, pr } from "../../lib/prestadores.js";
 import { CAT, RAMP, catInfo, catName, pcat } from "../../lib/rubros.js";
 import { pickSvc, svcMeta } from "../../lib/servicios.js";
-import { cfg } from "../../lib/turnero.js";
+import { cfg, skey } from "../../lib/turnero.js";
+import { hasTeam, whoDoes } from "../../lib/equipo.js";
 import { S } from "../../state.js";
 import { store } from "../../store.js";
 import { bookBar } from "../../ui/bookbar.js";
@@ -78,8 +79,14 @@ export function vPerfil() {
   const groups = prov.cats
     .map((cat) => [cat, prov.svcs.map((svc, index) => [svc, index]).filter(([svc]) => svc[3] === cat)])
     .filter((group) => group[1].length);
+  // F1: con equipo, quién hace cada servicio («Lo hacen Sofía y Lucía»)
+  const team = hasTeam(prov.id);
+  const doneBy = (svc) => {
+    const names = whoDoes(prov.id, skey(svc)).map((st) => st.name);
+    return names.length ? `<span class="svc-who">Lo ${names.length === 1 ? "hace" : "hacen"} ${esc(names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " y " + names[names.length - 1])}</span>` : "";
+  };
   const svcBtn = ([svc, index]) =>
-    `<button class="svci" data-svc="${index}" aria-pressed="${index === S.svc}"><span><b>${esc(svc[0])}</b><small>${svc[1]} min${happyOn ? ` · ${money(Math.round(svc[2] * (1 - conf.happy.pct / 100)))} en happy hour` : ""}${stampEarns(prov.id, svc) ? (S.user ? ` · ${ic("sellos")} ${Math.min(myStamps(prov.id, svc), stampGoal(prov.id, svc))}/${stampGoal(prov.id, svc)}` : ` · ${ic("sellos")} suma sello`) : ""}</small></span><span class="price">${money(svc[2])}</span></button>`;
+    `<button class="svci" data-svc="${index}" aria-pressed="${index === S.svc}"><span><b>${esc(svc[0])}</b><small>${svc[1]} min${happyOn ? ` · ${money(Math.round(svc[2] * (1 - conf.happy.pct / 100)))} en happy hour` : ""}${stampEarns(prov.id, svc) ? (S.user ? ` · ${ic("sellos")} ${Math.min(myStamps(prov.id, svc), stampGoal(prov.id, svc))}/${stampGoal(prov.id, svc)}` : ` · ${ic("sellos")} suma sello`) : ""}${team ? doneBy(svc) : ""}</small></span><span class="price">${money(svc[2])}</span></button>`;
   const head = `<div class="phero">${ph(prov, "prof-ph")}
      <button class="pav ${nMedia ? "ring" : ""}" ${nMedia ? `data-act="story" data-i="0" aria-label="Ver trabajos de ${esc(prov.name)}"` : 'tabindex="-1" aria-hidden="true"'}>${avatar(prov, "av-xl")}</button></div>
    <div class="panel pcard">

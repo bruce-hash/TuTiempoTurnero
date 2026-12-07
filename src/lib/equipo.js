@@ -9,6 +9,7 @@ import { LIVE } from "../config.js";
 import { pr } from "./prestadores.js";
 import { R, cfg, skey } from "./turnero.js";
 import { store } from "../store.js";
+import { S } from "../state.js";
 
 store.STAFF = store.STAFF || {};
 
@@ -174,3 +175,21 @@ export function soleStaff(pid) {
 }
 // el integrante activo con ese id, o null (lo elegido en la Agenda puede haberse dado de baja)
 export const activeId = (pid, id) => (id != null && staffActive(pid).some((st) => st.id == id) ? +id : null);
+
+// ---------- «¿Con quién?» (3b-3): lo que eligió el cliente para el servicio elegido ----------
+// S.staffPick = { pid, id } (id null: «Cualquiera»). Devuelve lo que se le pasa a slotsFor: el elegido (si sigue
+// activo y hace ese servicio), si no los que hacen ese servicio (Cualquiera). Sin equipo, undefined (lo de siempre).
+export function conQuien(prov, svc) {
+  if (!prov || !hasTeam(prov.id)) {
+    return undefined;
+  }
+  const service = svc || prov.svcs[S.svc];
+  const crew = service ? whoDoes(prov.id, skey(service)).map((st) => st.id) : staffActive(prov.id).map((st) => st.id);
+  const pick = S.staffPick && S.staffPick.pid == prov.id ? S.staffPick.id : null;
+  return pick != null && crew.includes(+pick) ? +pick : crew;
+}
+// el integrante elegido (un número) o null si es «Cualquiera»
+export const pickedStaff = (prov, svc) => {
+  const arg = conQuien(prov, svc);
+  return typeof arg == "number" ? arg : null;
+};

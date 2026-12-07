@@ -115,3 +115,7 @@
 .ev-st::before{content:"· "}
 .reasbox{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px}
 .reasbox select{width:100%}
+/* F1 · 3b-3: «¿Con quién?» en el turnero, quién hace cada servicio y con quién en la confirmación */
+.conq{margin:4px 0 10px}.conq .pk-gl{margin:0 0 6px}
+.conq-one{text-align:left;margin:0 0 8px}
+.svc-who{display:block;color:var(--muted);font-weight:600}
