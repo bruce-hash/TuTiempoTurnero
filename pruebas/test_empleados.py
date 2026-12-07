@@ -389,9 +389,23 @@ r = blk(dday(3), dday(3), juli)
 ok("repetirlo no duplica nada", not isinstance(r, Exception) and r[0][0]["blocked"] == 0 and len(vac(dday(3), juli)) == 1, r)
 ok("un integrante de otro negocio, no", err(blk(dday(3), dday(3), mia), "bad_staff"))
 r = blk(dday(3), dday(3), None)
-ok("las vacaciones de todo el local cierran el día para todos (y reemplazan las del integrante)",
-   not isinstance(r, Exception) and len(vac(dday(3), None)) == 1 and vac(dday(3), juli) == []
+est = lambda d, staff: [x[0] for x in q("select status from bookings where provider_id = %s and source = 'block' and service_name like '🏖️%%' "
+                                         "and staff_id is not distinct from %s and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s", (pid4, staff, d))]
+ok("las vacaciones de todo el local cierran el día para todos (y las del integrante quedan guardadas, dormidas)",
+   not isinstance(r, Exception) and len(vac(dday(3), None)) == 1 and est(dday(3), juli) == ["expired"]
    and fr(juli, dday(3)) == [] and fr(tit4, dday(3)) == [], r)
+lb = one("select id from bookings where provider_id = %s and source = 'block' and staff_id is null and service_name like '🏖️%%' "
+         "and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s", (pid4, dday(3)))
+q("delete from bookings where id = %s", (lb,), uid=own4)
+ok("si el local reabre ese día, el integrante sigue de vacaciones y los demás vuelven a atender",
+   est(dday(3), juli) == ["confirmed"] and fr(juli, dday(3)) == [] and len(fr(tit4, dday(3))) > 0, (est(dday(3), juli), fr(tit4, dday(3))))
+blk(dday(5), dday(5), None)
+r = blk(dday(5), dday(5), juli)
+ok("vacaciones de un integrante en un día que el local ya cerró: se guardan dormidas",
+   not isinstance(r, Exception) and r[0][0]["blocked"] == 1 and est(dday(5), juli) == ["expired"], r)
+q("delete from bookings where provider_id = %s and source = 'block' and staff_id is null and (starts_at at time zone 'America/Argentina/Buenos_Aires')::date = %s",
+  (pid4, dday(5)), uid=own4)
+ok("…y valen cuando el local reabre", est(dday(5), juli) == ["confirmed"] and fr(juli, dday(5)) == [] and len(fr(tit4, dday(5))) > 0)
 dow7 = int(dday(7).strftime("%w"))
 q("select staff_hours_save(%s, true, %s)", (juli, json.dumps([{"dow": dow7, "shift": 1, "opens": "06:00", "closes": "09:00"}])), uid=own4)
 blk(dday(7), dday(7), None)
