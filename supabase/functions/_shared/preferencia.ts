@@ -2,7 +2,7 @@
 // las reservas con cuenta y, más adelante, las de invitados (F3) y las cuentas secundarias (F2), sin copiarlo.
 // Quien llama ya validó que los turnos son holds vigentes de quien paga y del mismo prestador. El monto SIEMPRE sale de
 // la base (book_slot), nunca del navegador.
-import { accountToken, activeAccount, env, MP_API, must } from "./util.ts";
+import { accountById, accountToken, activeAccount, env, MP_API, must } from "./util.ts";
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
@@ -15,6 +15,7 @@ export type HoldRow = {
   mp_fee: number | null;
   paid_wallet: number;
   service_name: string | null;
+  charge_account_id?: number | null;
   hold_expires_at: string;
 };
 
@@ -36,9 +37,17 @@ export async function openPreference(
   const amount = rows.reduce((a, b) => a + b.deposit - b.paid_wallet, 0) + fee + mpFee;
   if (amount <= 0) return { ok: false, error: "nothing_to_pay", status: 409 };
 
-  // Se cobra con la llave de la cuenta ACTIVA del prestador: la seña entra directo a su cuenta de Mercado Pago.
-  // Una cuenta desconectada (solo devoluciones y consultas) nunca crea cobros.
-  const [acc, provRes] = await Promise.all([activeAccount(db, pid), db.from("providers").select("name, status").eq("id", pid).single()]);
+  // Se cobra con la llave de la cuenta que la base fijó en el turno al reservar (bookings.charge_account_id, 3d: la
+  // secundaria del integrante) o, si es null, la principal del prestador: la seña entra directo a esa cuenta de Mercado
+  // Pago. Una sola cuenta por cobro (checkout_open lo vuelve a verificar). Una cuenta desconectada (solo devoluciones y
+  // consultas) o una secundaria sin confirmar nunca crea cobros: sin respaldo hacia otra cuenta.
+  const charge = [...new Set(rows.map((b) => b.charge_account_id ?? null))];
+  if (charge.length !== 1) return { ok: false, error: "bad_checkout", status: 409 };
+  const [found, provRes] = await Promise.all([
+    charge[0] == null ? activeAccount(db, pid) : accountById(db, charge[0]),
+    db.from("providers").select("name, status").eq("id", pid).single(),
+  ]);
+  const acc = found && found.provider_id === pid && found.status === "active" && (found.is_primary !== false || !!found.confirmed_at) ? found : null;
   const prov = must("leer el nombre del prestador", provRes) as { name?: string; status?: string } | null;
   // D43 (10/11): un profesional suspendido (o no activo) no cobra señas, aunque la reserva se haya hecho antes. Si igual
   // llega un pago, confirm_payment_core lo devuelve (provider_suspended).
@@ -74,9 +83,10 @@ export async function openPreference(
     statement_descriptor: "TUTIEMPO",
     metadata: opts.metadata,
   };
+  // R-C1 (3d): la clave de idempotencia incluye la cuenta: los mismos turnos cobrados con otra cuenta son otro cobro
   const r = await fetch(`${MP_API}/checkout/preferences`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Idempotency-Key": `pref-${ids.join("-")}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Idempotency-Key": `pref-${acc.id}-${ids.join("-")}` },
     body: JSON.stringify(pref),
   });
   const mp = await r.json();

@@ -1304,6 +1304,74 @@ ok("D43: al reactivarlo, «Tu cuenta de TuTiempo está activa de nuevo»", ej.se
      && rev.webhook_events.some((e: any) => e.reason === "bad_signature" && e.detail && e.hits >= 1), JSON.stringify(rev?.webhook_alert ?? rev));
 }
 
+// ---------- 3d (D49, D57, D58, R-C1): la cuenta secundaria de un integrante ----------
+{
+  const own3 = crypto.randomUUID(), cli3 = crypto.randomUUID();
+  await q("insert into auth.users (id, email, raw_user_meta_data) values ($1, 'andrea-3d@fn.test', '{\"full_name\":\"Andrea\"}'), ($2, 'leo-3d@fn.test', '{\"full_name\":\"Leo\"}')", [own3, cli3]);
+  const p3 = Number(await one("select register_provider('Peluquería 3d', 'Calle 3', array['b'], '2284 3', '30333444')", [], own3));
+  await q("update providers set status = 'active' where id = $1", [p3]);
+  await q("update provider_settings set online = true, notice_min = 0, deposit_pct = 50, pay_mode = 'deposit' where provider_id = $1", [p3]);
+  await q("delete from provider_hours where provider_id = $1", [p3]);
+  await q("insert into provider_hours select $1, g, 1, '08:00', '21:00' from generate_series(0, 6) g", [p3]);
+  const sv3 = Number(await one("insert into services (provider_id, category_id, name, duration_min, price) values ($1, 'b', 'Corte', 30, 10000) returning id", [p3], own3));
+  const pablo = Number((await one("select staff_save(null, 'Pablo', 1, $1::bigint[])", [[sv3]], own3)).id);
+  mp.codigo("c-3dP", "3001");
+  await oauth(own3, "c-3dP");
+  const link = async (staff: number) => fn("mp-oauth", new Request("https://fn.test/functions/v1/mp-oauth", {
+    method: "POST", headers: { Authorization: `Bearer ${await jwt({ sub: own3, role: "authenticated" })}`, Origin: SITE, "Content-Type": "application/json" },
+    body: JSON.stringify({ staff }) }));
+  let n3 = 0;
+  const book3 = async (staff: number | null) => {
+    const day = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    const r = await one("select book_slot($1, $2, 0, 0, 'mp', '{}', '{}', $3)", [sv3, `${day}T${String(9 + n3++).padStart(2, "0")}:00:00-03:00`, staff], cli3);
+    return r.booking_ids.map(Number) as number[];
+  };
+  let rr = await link(pablo);
+  ok("3d: con las secundarias apagadas, no hay link para el integrante (secondary_off)", rr.status === 409 && (await body(rr)).error === "secondary_off");
+  await q("update app_settings set secondary_accounts_on = true");
+  const tit = Number(await one("select id from provider_staff where provider_id = $1 and is_default", [p3]));
+  rr = await link(tit);
+  ok("3d: la titular no pide link (cobra en la principal)", rr.status === 409 && (await body(rr)).error === "staff_is_owner");
+  rr = await link(pablo);
+  const state = new URL((await body(rr)).url).searchParams.get("state");
+  ok("3d: el link de Pablo guarda su integrante en el state", rr.status === 200 && Number(await one("select staff_id from mp_oauth_states where state = $1", [state])) === pablo);
+  await q("update mp_oauth_states set created_at = now() - interval '3 hours' where state = $1", [state]);
+  mp.codigo("c-3dS", "3002");
+  rr = await fn("mp-oauth", new Request(`https://fn.test/functions/v1/mp-oauth?code=c-3dS&state=${state}`));
+  const S2 = (await q("select id, is_primary, confirmed_at, status from mp_accounts where provider_id = $1 and mp_user_id = '3002'", [p3]))[0];
+  ok("3d: Pablo conecta con el link (vale 24 h): vuelve con mp_staff=1 y queda como secundaria sin confirmar",
+     rr.headers.get("location") === `${SITE}/?mp_connected=1&mp_staff=1` && S2?.is_primary === false && S2?.confirmed_at === null && S2?.status === "active",
+     String(rr.headers.get("location")));
+  const P1 = (await q("select id from mp_accounts where provider_id = $1 and mp_user_id = '3001'", [p3]))[0];
+  const llave = async (user: string) => (await (async () => { const row = (await q("select provider_id, access_token, mp_user_id from mp_accounts where provider_id = $1 and mp_user_id = $2", [p3, user]))[0];
+    return await utilMod.decryptToken(row.access_token, Number(row.provider_id), row.mp_user_id, "access_token"); })());
+  let bb = await book3(pablo);
+  rr = await preference(cli3, bb);
+  ok("3d: sin confirmar, el turno de Pablo se cobra en la principal", rr.status === 200 && mp.preferencias.at(-1)!.llave === await llave("3001"));
+  await one("select mp_confirm($1)", [S2.id], own3);
+  bb = await book3(pablo);
+  rr = await preference(cli3, bb);
+  const pf = mp.preferencias.at(-1)!;
+  ok("3d: confirmada, el turno de Pablo se cobra con la llave de Pablo y el aviso dice su cuenta",
+     rr.status === 200 && pf.llave === await llave("3002")
+     && pf.body.notification_url === `${BASE}/functions/v1/mp-webhook?provider=${p3}&account=${S2.id}&source_news=webhooks`, pf.body.notification_url);
+  ok("3d (R-C1): la clave de idempotencia del cobro incluye la cuenta", pf.clave === `pref-${S2.id}-${bb.join("-")}`, pf.clave);
+  ok("3d: el cobro queda anotado con la cuenta de Pablo", Number(await one("select mp_account_id from mp_checkouts where $1 = any(booking_ids) order by created_at desc limit 1", [bb[0]])) === Number(S2.id));
+  mp.pago({ id: "93001", collector: "3002", status: "approved", amount: 6000, fee: 1000, ref: bb.join(",") });
+  rr = await webhook(p3, Number(S2.id), "93001");
+  ok("3d: el pago a la cuenta de Pablo confirma el turno, sin revisar", (await one("select status from bookings where id = $1", [bb[0]])) === "confirmed"
+     && Number(await one("select mp_account_id from payments where mp_payment_id = '93001'")) === Number(S2.id)
+     && (await one("select outcome from payments where mp_payment_id = '93001'")) === "confirmed");
+  const bc = await book3(pablo);
+  await q("update mp_accounts set status = 'refunds_only' where id = $1", [S2.id]);
+  rr = await preference(cli3, bc);
+  ok("3d: si la cuenta de Pablo ya no cobra, el turno que era suyo no se cobra en otra (sin respaldo silencioso)",
+     rr.status === 409 && (await body(rr)).error === "provider_mp_not_connected");
+  ok("3d: la principal sigue siendo la del negocio", Number(await one("select id from mp_accounts where provider_id = $1 and status = 'active' and is_primary", [p3])) === Number(P1.id));
+  await q("update app_settings set secondary_accounts_on = false");
+}
+
+
 // ---------- 7/11 · feriados: holidays-sync trae la lista oficial y la base guarda solo lo que entra ----------
 {
   const run = async (key = CRON) => fn("holidays-sync", new Request("https://fn.test/functions/v1/holidays-sync", { method: "POST", headers: { Authorization: `Bearer ${key}` } }));
