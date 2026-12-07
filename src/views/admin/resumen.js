@@ -76,6 +76,11 @@ export function admRes(data) {
     +st.providers_suspended
       ? { key: `susp:${st.providers_suspended}`, html: `${ic("bloquear")} <b>${st.providers_suspended}</b> suspendido${+st.providers_suspended > 1 ? "s" : ""}.` }
       : null,
+    // D65 (S11): cada cambio de nombre de un profesional aprobado
+    ...(S.admNames || []).map((change) => ({
+      key: `name:${change.id}`,
+      html: `${ic("editar")} <b>${esc(change.current_name)}</b> cambió su nombre: antes «${esc(change.old_name)}», ahora «${esc(change.new_name)}».`,
+    })),
     nsPct >= 8 ? { key: `ns:${new Date().toISOString().slice(0, 7)}`, html: `${ic("aviso")} Las faltas llegan al ${nsPct}% de los turnos del mes.` } : null,
     // C02: el servidor no devuelve la app en las direcciones internas (recargar o abrir un link lleva al inicio)
     S.routesOk === false ? { key: "routes", html: `${ic("web")} <b>El sitio no devuelve la app en sus direcciones</b> (por ejemplo /panel/agenda): al recargar o al abrir un link o el QR de un perfil se puede volver al inicio. Revisá que el archivo .htaccess esté subido a la carpeta del sitio (docs/02, «Hostinger»).` } : null,

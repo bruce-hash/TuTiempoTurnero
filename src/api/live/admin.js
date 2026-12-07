@@ -61,6 +61,8 @@ export const liveAdmin = {
       call(sb.rpc("admin_alert_marks_get")).then((marks) => (store.ADM_MARKS = marks || {})).catch(() => null),
       // 7/11 · Feriados: el año en curso y el siguiente (pestaña Comisión → Feriados)
       liveAdmin.adminHolidays().catch(() => null),
+      // D65 (S11): cambios de nombre de profesionales aprobados (últimos 30 días)
+      call(sb.rpc("admin_name_changes")).then((rows) => (S.admNames = rows || [])).catch(() => null),
     ]);
     if (stats && clientCounts) {
       stats.clients = clientCounts.clients;

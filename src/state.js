@@ -118,6 +118,8 @@ export const fresh = () => ({
   reasOpen: null,
   // 3b-3: «¿Con quién?» del cliente: { pid, id } (id null: «Cualquiera»)
   staffPick: null,
+  // D65 (S11): cambios de nombre de profesionales aprobados (admin, en vivo)
+  admNames: null,
   newT: 0,
   hErr: null,
   walk: [],

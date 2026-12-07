@@ -24,7 +24,7 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S08 | Baja | Logs con respuestas completas de terceros | **En parte**: `email-send` ya no; siguen `mp-oauth` (línea 62) y `mp-create-preference` (línea 77) cuando Mercado Pago responde con error |
 | S09 | Baja | Login CSRF con `token_hash` | **Decidido** (7/12, D64), por programar. **Abierto** (`src/main.js`, `verifyOtp` con el `token_hash` del link) |
 | S10 | Baja | CSP abierta a cualquier `*.supabase.co` | **Abierto** (`public/.htaccess`) |
-| S11 | Baja | El prestador verificado se renombra sin revisión | **Decidido** (7/12, D65), por programar. **Abierto** (se reproduce) |
+| S11 | Baja | El prestador verificado se renombra sin revisión | **Cerrado** (7/12, D65): los nombres con «tutiempo», «mercado pago» o «soporte» se rechazan y cada cambio de nombre de un profesional aprobado le llega al admin |
 | S12 | Baja | 10 funciones *invoker* sin `search_path` fijo | **Abierto** (se reproduce) |
 | S13 | Baja | `public/vendor/supabase.js` 2.45.4 | **Abierto** |
 | S14 | Baja | Vencimiento del código de 6 dígitos | **Ya no aplica al ingreso** (sin código por email desde el 4/11). Queda el vencimiento de los links de los emails de Auth, en la configuración del proyecto |

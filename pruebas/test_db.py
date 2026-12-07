@@ -831,6 +831,26 @@ ok("D44: volver a correr la migración no duplica los precargados ni devuelve el
    and not any(f["id"] == dom for f in q("select admin_finance(%s)", (yy,), uid=adm)[0][0]["fixed_items"])
    and q("select amount from admin_fixed_expenses where id=%s", (host,))[0][0] == 9000)
 
+# D65 (S11): nombres prohibidos y cambios de nombre de un profesional aprobado
+u65 = mkuser("nombre65@test.ar", "Nombre 65")
+ok("D65: no se da de alta un negocio con «Soporte TuTiempo» (sin importar mayúsculas, tildes, espacios ni signos)",
+   all(err(q("select register_provider(%s, 'x', array['b'], '1', '35999111')", (n,), uid=u65), "name_not_allowed")
+       for n in ("Soporte TuTiempo", "Barbería Tu-Tiempo", "MERCADO PAGO Uñas", "Sopórte técnico")))
+pend65 = q("select register_provider('Uñas Sesenta y Cinco', 'x', array['u'], '1', '35999111')", uid=u65)
+ok("D65: un nombre común sí", not err(pend65)); pend65 = pend65[0][0]
+st65 = q("select status from providers where id=%s", (pid,))[0][0]
+old65 = q("select name from providers where id=%s", (pid,))[0][0]
+ok("D65: el profesional aprobado no se renombra «Soporte TuTiempo»", st65 == "active" and err(q("update providers set name='Soporte TuTiempo' where id=%s", (pid,), uid=prov), "name_not_allowed"))
+q("update providers set name='Sofía Studio Nuevo' where id=%s", (pid,), uid=prov)
+ok("D65: cada cambio de nombre de un profesional aprobado queda para el admin",
+   q("select old_name, new_name from provider_name_changes where provider_id=%s", (pid,)) == [(old65, "Sofía Studio Nuevo")]
+   and any(c["new_name"] == "Sofía Studio Nuevo" and c["old_name"] == old65 for c in q("select admin_name_changes()", uid=adm)[0][0]))
+q("update providers set name='Uñas 65 Nuevo' where id=%s", (pend65,), uid=u65)
+ok("D65: el de un alta pendiente, no (todavía no está aprobado)", q("select count(*) from provider_name_changes where provider_id=%s", (pend65,))[0][0] == 0)
+ok("D65: solo el admin ve los cambios", err(q("select admin_name_changes()", uid=prov), "forbidden")
+   and err(q("select * from provider_name_changes", uid=prov)) and err(q("select * from blocked_name_words", uid=prov)))
+q("update providers set name=%s where id=%s", (old65, pid))
+
 # borrar cuentas
 ok("borrar cuenta de cliente", not err(q("select delete_my_account()", uid=cli1)) and q("select count(*) from auth.users where id=%s", (cli1,))[0][0] == 0)
 ok("los turnos quedan anónimos", q("select count(*) from bookings where client_name='Ana López'")[0][0] == 0)
