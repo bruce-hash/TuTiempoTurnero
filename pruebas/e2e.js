@@ -2073,12 +2073,18 @@ async function turnoConMargen(p) {
   // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds"); await p3.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   ok("D62: el admin ve el tope (3 reservas, cuentas de menos de 7 días)", (await p3.inputValue("#nhMax")) === "3" && (await p3.inputValue("#nhDays")) === "7");
-  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(400);
+  // 600 ms: un segundo envío del mismo formulario antes de 450 ms se toma como doble toque y se ignora (formularios.js)
+  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(600);
   ok("D62: un tope fuera de rango no se guarda", /de 1 a 50/.test(await p3.locator("#nherr").innerText()) && (await q("select new_holds_max from app_settings"))[0].new_holds_max === 3);
-  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10"); await p3.click("#fNewHolds [type=submit]");
+  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10");
+  const nhIn = [await p3.inputValue("#nhMax"), await p3.inputValue("#nhDays")].join("/");
+  const nhResp = p3.waitForResponse((r) => r.url().includes("/rpc/admin_set_new_holds"), { timeout: 8000 }).catch(() => null);
+  await p3.click("#fNewHolds [type=submit]");
+  const nhR = await nhResp;
+  const nhInfo = nhR ? `${nhR.status()} ${(await nhR.text().catch(() => "")).slice(0, 200)}` : "sin pedido";
   const nhOk = await until("select new_holds_max, new_account_days from app_settings", [], (rows) => rows[0].new_holds_max === 4 && rows[0].new_account_days === 10);
   const nh = (await q("select new_holds_max, new_account_days from app_settings"))[0];
-  ok("D62: el admin lo cambia", nhOk, JSON.stringify(nh));
+  ok("D62: el admin lo cambia", nhOk, `${JSON.stringify(nh)} · campos ${nhIn} · ${nhInfo} · ${await p3.locator("#nherr").innerText().catch(() => "")}`);
   await q("update app_settings set new_holds_max = 3, new_account_days = 7");
   // ---------- Bloque D (D26): "Exigir DNI para aprobar prestadores" apagada desde Comisión ----------
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("[data-act=admReqDni]");
