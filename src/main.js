@@ -32,6 +32,7 @@ import { startAgendaRefresh } from "./lib/agenda-al-dia.js";
 import { startAppRefresh } from "./lib/actualizar.js";
 import { startInboxRefresh } from "./lib/avisos-al-dia.js";
 import { clearPendingPay, resumePendingPay } from "./lib/cobro-pendiente.js";
+import { afterSwitch, applyLink, enteredMsg } from "./lib/link-ingreso.js";
 import { refreshPush } from "./lib/push.js";
 import { unstashPending } from "./lib/pendiente.js";
 import { resumePending } from "./actions/pendiente.js";
@@ -124,26 +125,27 @@ async function boot() {
             : "No pudimos completar el ingreso. Probá de nuevo.",
         );
       }
+      // D64: volvió a abrir la app con la cuenta del link
+      const switched = afterSwitch();
+      if (switched && switched.type === "recovery") {
+        S.recovering = true;
+        S.npMode = "recover";
+      } else if (switched) {
+        toast(enteredMsg(switched.type, switched.email));
+      }
       if (
         tokenHash &&
         /^[A-Za-z0-9_-]{10,200}$/.test(tokenHash) &&
         /^(signup|recovery|email|email_change|invite|magiclink)$/.test(type || "")
       ) {
         try {
-          const res = await sb.auth.verifyOtp({
-            token_hash: tokenHash,
-            type: type,
-          });
-          if (res.error) {
-            throw res.error;
-          }
-          if (type === "recovery") {
+          // D64: con otra cuenta abierta en este dispositivo, primero pregunta (S.linkAsk)
+          const msg = await applyLink(tokenHash, type);
+          if (type === "recovery" && !S.linkAsk) {
             S.recovering = true;
             S.npMode = "recover";
-          } else {
-            toast(
-              type === "email_change" ? "Tu email nuevo quedó confirmado." : "¡Listo! Tu cuenta quedó activada.",
-            );
+          } else if (msg) {
+            toast(msg);
           }
         } catch (err) {
           toast(
