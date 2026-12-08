@@ -242,6 +242,9 @@ ok("nadie con sesión confirma pagos", err(q("select confirm_payment(array[%s]::
 
 print("\n# 8. S11: el prestador verificado cambia su nombre sin revisión")
 ren = q("update providers set name='Soporte TuTiempo' where id=%s returning name", (honest,), uid=honest_u)
+ok("D65: el nombre «Soporte TuTiempo» se rechaza", err(ren, "name_not_allowed"))
+q("update providers set name='Peluquería Honesta Centro' where id=%s", (honest,), uid=honest_u)
+ok("D65: un cambio de nombre de un prestador aprobado queda para el admin", one("select count(*) from provider_name_changes where provider_id=%s", (honest,)) == 1)
 finding("S11", "un prestador ya verificado se renombra 'Soporte TuTiempo' y sigue activo",
         not err(ren) and len(ren) == 1 and one("select status from providers where id=%s", (honest,)) == "active")
 q("update providers set name='Peluquería Honesta' where id=%s", (honest,))

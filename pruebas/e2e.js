@@ -1693,6 +1693,12 @@ async function turnoConMargen(p) {
   await pg.reload(); await pg.waitForFunction(() => /Comisión de TuTiempo este mes/.test(document.body.innerText), null, { timeout: 10000 }).catch(() => {}); await wait(1200);
   ok("7/11: …y en la visita siguiente ya no aparece (se borra una vez leído)", /Comisión de TuTiempo este mes/.test(await txt()) && !/1999000222/.test(await pg.evaluate(() => document.body.textContent)), new URL(pg.url()).pathname);
   await db.query("delete from mp_webhook_events where mp_payment_id = '1999000222'");
+  // D65 (S11): el cambio de nombre de un profesional aprobado le llega al admin en los avisos
+  await db.query("update providers set name = name || ' Nuevo' where name like 'Sofía%' and status = 'active'");
+  await pg.reload(); await pg.waitForFunction(() => /cambió su nombre/.test(document.body.innerText), null, { timeout: 10000 }).catch(() => {}); await wait(300);
+  ok("D65: el admin ve el cambio de nombre de un profesional aprobado (antes y ahora)", /cambió su nombre: antes «Sofía[^»]*», ahora «Sofía[^»]* Nuevo»/.test(await txt()));
+  await db.query("update providers set name = regexp_replace(name, ' Nuevo$', '') where name like 'Sofía%'");
+  await db.query("delete from provider_name_changes");
   await pg.evaluate(() => { S.admRev = null; render() }); await wait(600);
   // C41/C42 (V6): los activos sin Mercado Pago, en negrita y con "Ver quiénes"; el filtro y "Avisarle"
   {
