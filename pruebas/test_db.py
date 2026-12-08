@@ -871,8 +871,10 @@ ok("D44: volver a correr la migración no duplica los precargados ni devuelve el
    and q("select amount from admin_fixed_expenses where id=%s", (host,))[0][0] == 9000)
 
 # borrar cuentas
+rv66 = q("insert into reviews (provider_id, client_id, author, stars, body) values (%s, %s, 'Ana L.', 4, 'Muy bien') returning id", (pid, cli1))[0][0]
 ok("borrar cuenta de cliente", not err(q("select delete_my_account()", uid=cli1)) and q("select count(*) from auth.users where id=%s", (cli1,))[0][0] == 0)
 ok("los turnos quedan anónimos", q("select count(*) from bookings where client_name='Ana López'")[0][0] == 0)
+ok("D66: su reseña queda, firmada como «Cliente» (sin su nombre)", q("select author, stars, body, client_id from reviews where id=%s", (rv66,)) == [("Cliente", 4, "Muy bien", None)])
 dp = q("select delete_my_provider()", uid=prov)
 ok("borrar perfil de prestador", not err(dp) and q("select status from providers where id=%s", (pid,))[0][0] == "deleted")
 ok("ya no aparece en ningún rubro", q("select count(*) from provider_categories where provider_id=%s and active", (pid,))[0][0] == 0)
