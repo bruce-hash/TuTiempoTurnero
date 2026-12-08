@@ -160,6 +160,8 @@ async function normalizar(page) {
     document.querySelectorAll("#app #fSite").forEach((form) => form.remove());
     // Bloque D (D26, cambio a propósito): la pestaña Comisión suma "Verificación" (Exigir DNI para aprobar prestadores)
     document.querySelectorAll("#app [data-act=admReqDni]").forEach((toggle) => toggle.closest(".panel").remove());
+    // F3 (D71, cambio a propósito): la pestaña Comisión suma "Reservas sin cuenta" (apagadas); lo nuevo lo prueba e2e.js
+    document.querySelectorAll("#app [data-act=admGuests]").forEach((toggle) => toggle.closest(".panel")?.remove());
     // los avisos flotantes (toast, notif) duran unos segundos: según lo rápido que vaya la máquina, el del paso anterior
     // todavía se ve o ya no. No son parte de la pantalla: se esconden en las dos versiones
     // (además display:none: en la versión de referencia el CSS de .notif le gana a hidden y la pastilla vacía se veía siempre)
