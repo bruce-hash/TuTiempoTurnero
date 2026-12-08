@@ -426,6 +426,27 @@ registerClick("admSecondary", (ev, el) => {
   S.secondaryOn = on;
   done();
 });
+// F3 (D71): reservas sin cuenta para toda la plataforma
+registerClick("admGuests", (ev, el) => {
+  const on = S.guestsOn !== true;
+  const done = () => {
+    toast(on ? "Listo: se puede reservar sin cuenta." : "Listo: para reservar hay que tener cuenta.");
+    render();
+  };
+  if (LIVE) {
+    el.disabled = true;
+    api.m
+      .adminSetGuests(on)
+      .then(() => api.requireDni())
+      .then(done)
+      .catch(() => {
+        el.disabled = false;
+      });
+    return;
+  }
+  S.guestsOn = on;
+  done();
+});
 // D62 (S04): tope de reservas sin pagar de cuentas nuevas por negocio
 registerSubmit("fNewHolds", (ev) => {
   const max = Number($("#nhMax").value);

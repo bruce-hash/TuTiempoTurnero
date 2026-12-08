@@ -308,7 +308,9 @@ function detailCard(item) {
         ? `${ic("caminar")} Sin turno`
         : item.src === "manual"
           ? `${ic("editar")} Agendado por vos`
-          : `${ic("celu")} Reservó por TuTiempo`;
+          : item.guest
+            ? `${ic("celu")} Reservó por TuTiempo, sin cuenta`
+            : `${ic("celu")} Reservó por TuTiempo`;
   return `<div class="panel detail"><div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><div><b style="font-size:17px">${esc(item.time)} · ${esc(item.cliente || "Horario bloqueado")}</b><div class="hint">${isDayBlock(item) ? `${ic("descanso")} ${esc(item.svc.replace(/^🏖️\s*/, ""))}` : esc(item.svc || "")}${(item.addons || []).length ? " + " + (item.addons || []).map((addon) => esc(addon[0])).join(" + ") : ""}</div></div><button class="xbtn" data-act="selClose" aria-label="Cerrar">✕</button></div>
    <div class="chips" style="justify-content:flex-start;margin-top:8px"><span class="chip gray">${origin}</span>${staffChip(item)}${outOfHours(item) ? `<span class="chip warnc">${ic("horarios")} Fuera de horario</span>` : ""}${item.cliente && item.type !== "block" && item.type !== "walk" ? relBadge(item.cliente) : ""}${item.type === "local" && item.status === "confirmed" ? '<span class="chip ok">✓ Confirmado</span>' : ""}${item.pay === "cash" ? `<span class="chip">${ic("efectivo")} Resto en efectivo</span>` : item.pay === "reward" ? `<span class="chip ok">${ic("premio")} Premio de sellos (gratis)</span>` : ""}${item.late ? `<span class="chip">${ic("horarios")} Llega ${item.late} min tarde</span>` : ""}${item.disc ? `<span class="chip ok">Happy hour −${item.disc}%</span>` : ""}</div>
    ${intakeDetail(item)}

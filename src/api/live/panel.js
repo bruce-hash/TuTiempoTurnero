@@ -33,7 +33,7 @@ const bookingsQuery = (pid, from, to) =>
   sb
     .from("bookings")
     .select(
-      "id,service_id,client_id,client_name,client_phone,service_name,source,status,starts_at,ends_at,price,discount_pct,paid_mp,paid_wallet,app_fee,client_fee,paid_mp_fee,series_id,addons,intake,buffer_min,pay_method,rest_method,rest_parts,staff_id,charge_account_id",
+      "id,service_id,client_id,client_name,client_phone,service_name,source,status,starts_at,ends_at,price,discount_pct,paid_mp,paid_wallet,app_fee,client_fee,paid_mp_fee,series_id,addons,intake,buffer_min,pay_method,rest_method,rest_parts,staff_id,charge_account_id,guest_id",
     )
     .eq("provider_id", pid)
     .gte("starts_at", localToIso(from, "00:00"))
@@ -64,6 +64,8 @@ const bookingFromDb = (pid) => (row) =>
       cliente: row.client_name || "",
       // D45: la cuenta del cliente (sus turnos al eliminarlo de la lista o bloquearlo)
       user: row.client_id || null,
+      // F3 (D71): reservó sin cuenta
+      guest: !!row.guest_id,
       tel: row.client_phone || "",
       src: row.source === "app" ? "app" : "manual",
       type: row.source === "block" ? "block" : "local",

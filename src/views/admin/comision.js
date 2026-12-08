@@ -34,7 +34,7 @@ export function admCom(data) {
       <div class="tot"><span>El cliente paga al reservar</span><span>${money(ex.total)}</span></div></div>
       <p class="note" style="text-align:left;margin:6px 0 0">Total = (seña + comisión) / (1 − % de Mercado Pago), redondeado para arriba. El profesional recibe ${money(ex.deposit)} ahora y ${money(price - ex.deposit)} en el local; TuTiempo, ${money(ex.fee)}.</p></div>
     <p class="note" style="text-align:left;margin:0 0 10px">Los cambios valen para las reservas nuevas; las ya hechas no cambian.</p>
-    <div class="err" id="comerr"></div><button class="btn btn-pri btn-block" type="submit">Guardar comisiones</button></form>${dniPanel()}${newHoldsPanel()}${stampsPanel()}${secondaryPanel()}${holidaysPanel()}${LIVE ? siteForm(data.siteUrl) : ""}`;
+    <div class="err" id="comerr"></div><button class="btn btn-pri btn-block" type="submit">Guardar comisiones</button></form>${dniPanel()}${newHoldsPanel()}${stampsPanel()}${secondaryPanel()}${guestsPanel()}${holidaysPanel()}${LIVE ? siteForm(data.siteUrl) : ""}`;
 }
 // H24: dirección del sitio con la que la base arma los links de los avisos a los clientes (recordatorios, cancelaciones)
 function siteForm(url) {
@@ -58,6 +58,13 @@ function secondaryPanel() {
   const on = S.secondaryOn === true;
   return `<div class="panel"><p class="lbl">Equipos</p><div class="swrow"><div><b>${ic("mp")} Mercado Pago de cada integrante</b><div class="hint">${on ? "Cada integrante puede cobrar las señas de sus turnos en su cuenta, cuando la dueña la confirma" : "Apagado: todas las señas se cobran en la cuenta de la dueña del negocio"}</div></div><button class="tg" data-act="admSecondary" aria-pressed="${on}" aria-label="Mercado Pago de cada integrante"></button></div>
     <p class="note" style="text-align:left;margin:8px 0 0">${on ? "Si lo apagás, los turnos nuevos se cobran en la cuenta de la dueña. Lo que ya se cobró en la cuenta de un integrante queda ahí (las devoluciones salen de esa cuenta)." : "Prendelo recién después del cobro real de prueba con una cuenta de integrante."}</p></div>`;
+}
+// F3 (D51, D71): reservas sin cuenta para toda la plataforma (apagadas por defecto). Prendidas, quien no tiene cuenta
+// reserva con nombre, celular y email pagando la seña; cada negocio las puede apagar para sí.
+function guestsPanel() {
+  const on = S.guestsOn === true;
+  return `<div class="panel"><p class="lbl">Reservas</p><div class="swrow"><div><b>${ic("misturnos")} Reservas sin cuenta</b><div class="hint">${on ? "Se puede reservar con nombre, celular y email, pagando la seña" : "Apagadas: para reservar hay que tener cuenta"}</div></div><button class="tg" data-act="admGuests" aria-pressed="${on}" aria-label="Reservas sin cuenta"></button></div>
+    <p class="note" style="text-align:left;margin:8px 0 0">${on ? "Si las apagás, nadie más reserva sin cuenta; quien ya reservó sigue entrando con su enlace. Cada negocio también las puede apagar para sí, en su Perfil." : "Con la seña obligatoria y topes por email, celular y negocio. Cada negocio las puede apagar para sí."}</p></div>`;
 }
 // D62 (S04): nadie acapara los horarios de un negocio con cuentas recién creadas. Con el tope lleno, la cuenta nueva ve
 // lo mismo que un horario ocupado; la base lo hace cumplir (bookings_new_account_holds).

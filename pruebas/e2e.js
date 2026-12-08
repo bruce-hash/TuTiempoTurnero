@@ -2660,6 +2660,44 @@ async function turnoConMargen(p) {
       for (const body of ["Aviso uno", "Aviso dos"]) await q("insert into client_messages (provider_id, user_id, body) values ($1,$2,$3)", [cpid, cid, body]);
     }
   }
+  // F3 (D71): reserva sin cuenta, de punta a punta (apagada por defecto: se prende acá y se apaga al final)
+  {
+    const sp = (await q("select id, slug from providers where name like 'Sofía%'"))[0];
+    await q("update app_settings set guests_on = true");
+    const ctx = await b.newContext({ viewport: { width: 400, height: 900 } }); const pgg = await ctx.newPage(); pgg.on("pageerror", (e) => errs.push(e.message));
+    await pgg.goto(BASE + "/" + sp.slug); await pgg.waitForSelector(".wd[data-day]");
+    await pgg.waitForFunction(() => window.S && S.guestsOn === true, null, { timeout: 8000 }).catch(() => {});
+    await turnoConMargen(pgg);
+    await pgg.click("[data-act=reservarT]"); await pgg.waitForSelector(".authmodal", { timeout: 8000 }).catch(() => {});
+    ok("F3: con las reservas sin cuenta prendidas, la ventana de ingreso ofrece «Reservar sin cuenta»", await pgg.isVisible(".authmodal [data-act=guestStart]"));
+    await pgg.click("[data-act=guestStart]"); await pgg.waitForSelector("#gFirst", { timeout: 8000 }).catch(() => {});
+    ok("F3: la confirmación pide los datos, sin repetir el turno, con sin-cuenta=1 en la dirección", /sin-cuenta=1/.test(pgg.url()) && (await pgg.locator("[data-rep]").count()) === 0 && await pgg.isVisible("#gEmail"));
+    await pgg.click("#fTurno button[type=submit]"); await pgg.waitForTimeout(600);
+    ok("F3: sin datos no reserva y pide el nombre", /Escribí tu nombre/.test(await pgg.locator("#terr").innerText()) && (await q("select count(*)::int c from booking_guests"))[0].c === 0);
+    await pgg.fill("#gFirst", "Lucía"); await pgg.fill("#gLast", "Gómez"); await pgg.fill("#gPhone", "2284 555 111"); await pgg.fill("#gEmail", "lucia@invitada.test");
+    await Promise.all([pgg.waitForURL(/mp=success/, { timeout: 10000 }).catch(() => {}), pgg.click("#fTurno button[type=submit]")]);
+    const gq = "select b.id, b.status, b.client_id, b.client_name, b.client_phone from bookings b join booking_guests g on g.id = b.guest_id where g.email = 'lucia@invitada.test'";
+    const gb = (await q(gq))[0];
+    ok("F3: pagó la seña y el turno queda confirmado a su nombre, sin cuenta", !!gb && gb.status === "confirmed" && gb.client_id === null && gb.client_name === "Lucía Gómez" && gb.client_phone === "2284555111", JSON.stringify(gb));
+    await pgg.waitForSelector("[data-act=guestOpen]", { timeout: 10000 }).catch(() => {});
+    ok("F3: la vuelta de Mercado Pago ofrece «Ver mi reserva»", await pgg.isVisible("[data-act=guestOpen]"));
+    await pgg.click("[data-act=guestOpen]"); await pgg.waitForSelector(".guest", { timeout: 8000 }).catch(() => {});
+    const gt = await pgg.locator("#app").innerText();
+    ok("F3: /turnos muestra la reserva, con el email tapado", new URL(pgg.url()).pathname === "/turnos" && /Hola, Lucía/.test(gt) && gt.includes("l•••@invitada.test") && /Confirmado/.test(gt) && !gt.includes("lucia@"), gt.slice(0, 300));
+    await pgg.click("[data-act=guestCancelAsk]"); await pgg.click("[data-act=guestCancelYes]");
+    const cancelled = await until(gq, [], (rows) => rows[0] && rows[0].status === "cancelled_client");
+    ok("F3: cancela desde el enlace y le queda la constancia", cancelled
+       && (await q("select count(*)::int c from client_messages where guest_id is not null and kind = 'cancel' and ref = $1", [String(gb.id)]))[0].c === 1);
+    await pgg.waitForSelector("[data-act=guestForgetAsk]:not([disabled])", { timeout: 8000 }).catch(() => {});
+    await pgg.click("[data-act=guestForgetAsk]"); await pgg.click("[data-act=guestForgetYes]");
+    const gone = await until("select client_name from bookings where id = $1", [gb.id], (rows) => rows[0].client_name === "Cliente eliminado");
+    await pgg.waitForTimeout(400);
+    ok("F3: borra sus datos: en la agenda queda «Cliente eliminado» y la pantalla lo confirma", gone && /Borramos tus datos/.test(await pgg.locator("#app").innerText()));
+    await pgg.goto(BASE + "/turnos#" + "0".repeat(64)); await pgg.waitForTimeout(1200);
+    ok("F3: un enlace que no anda lo dice (y no queda en la dirección)", /Este enlace ya no anda/.test(await pgg.locator("#app").innerText()) && !pgg.url().includes("#"));
+    await ctx.close();
+    await q("update app_settings set guests_on = false");
+  }
   ok("sin errores de JavaScript", errs.length === 0); if (errs.length) console.log(errs.slice(0, 5), bad);
   ok("sin bloqueos de la CSP", csp.length === 0); if (csp.length) console.log(csp.slice(0, 3));
   await b.close(); await db.end();

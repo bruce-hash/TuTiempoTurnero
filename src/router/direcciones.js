@@ -89,6 +89,8 @@ function describeClient(view) {
           // F1: con quién eligió (sin elegir, «Cualquiera»: no va)
           con: prov && S.staffPick && S.staffPick.pid == prov.id && S.staffPick.id != null ? S.staffPick.id : null,
           reprogramar: S.reprog,
+          // F3 (D71): reserva sin cuenta
+          "sin-cuenta": S.guest && !S.user ? 1 : null,
         }),
         key: `reservar:${S.pid}`,
         title: `Confirmá tu turno${prov && prov.name ? " · " + prov.name : ""} · ${SITE}`,
@@ -102,6 +104,9 @@ function describeClient(view) {
         key: "pago:" + S.turnoId,
         title: `Tu pago · ${SITE}`,
       };
+    // F3 (D71): la reserva sin cuenta; el token va solo en el fragmento y no queda en la dirección
+    case "guestT":
+      return { url: "/turnos", key: "turnos", title: `Tu reserva · ${SITE}` };
     case "misturnos":
       return { url: "/mis-turnos", key: "mis-turnos", title: `Mis turnos · ${SITE}` };
     case "cuenta":

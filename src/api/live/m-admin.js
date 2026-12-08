@@ -27,6 +27,8 @@ Object.assign(LM, {
   adminSetStamps: (on) => saved(sb.rpc("admin_set_stamps", { p_on: on })),
   // 3d (D58): cuentas de Mercado Pago de los integrantes, para toda la plataforma
   adminSetSecondary: (on) => saved(sb.rpc("admin_set_secondary_accounts", { p_on: on })),
+  // F3 (D71): las reservas sin cuenta para toda la plataforma (apagadas por defecto)
+  adminSetGuests: (on) => saved(sb.rpc("admin_set_guests", { p_on: on })),
   // D62 (S04): cuántas reservas sin pagar de cuentas nuevas por negocio y desde cuántos días una cuenta deja de ser nueva
   adminSetNewHolds: (max, days) => saved(sb.rpc("admin_set_new_holds", { p_max: max, p_days: days })),
   // C41/C42 (V6): "Avisarle" a un prestador activo sin Mercado Pago (aviso en la app y push; uno por día)
