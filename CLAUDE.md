@@ -71,6 +71,9 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (8/11: «Quiero reservar turnos» / «Tengo un negocio», `S.login.kind` y la acción `authKind` en `src/actions/crear-cuenta.js`;
     «Tengo un negocio» = la acción pendiente `negocio`). Cambiar contraseña:
     la actual con `sbScratch()` (no toca la sesión) y el código de `reauthenticate()` como `nonce`.
+    D64 (S09): un link de los emails (`?token_hash=`) con una sesión abierta de otra cuenta se comprueba con `sbScratch()` y
+    la app pregunta antes de cambiar (`S.linkAsk`, `src/lib/link-ingreso.js`; acciones `linkKeep`/`linkSwitch` en `src/actions/cuentas.js`);
+    después de entrar con un link, «Entraste como <email>».
   - V3b (C22): `src/lib/agenda-al-dia.js` vuelve a pedir los turnos de la Agenda cada 30 s y al volver a la pestaña (sin
     Realtime) y solo dibuja si cambió algo; no toca la pantalla con un guardado pendiente, un formulario abierto o alguien escribiendo.
   - 12/11: `src/lib/dibujar.js` (`drawSoon`): todo redibujo que llega solo (Agenda, avisos, volver a la app) espera a que

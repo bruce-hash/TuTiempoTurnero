@@ -360,6 +360,34 @@ async function turnoConMargen(p) {
   await wait(page, 800);
   ok("link de recuperación (?token_hash=) → /nueva-contrasena", (await st(page)).view === "newpass" && here(page) === "/nueva-contrasena", here(page));
 
+  // ---------- 8b. D64 (S09): un link de otra cuenta con una sesión abierta pregunta antes de cambiar ----------
+  {
+    const p8 = await nueva();
+    await go(p8, "/ingresar");
+    await login(p8, "ruta@test.ar", "cliente12345");
+    const email = () => p8.evaluate(async () => ((await sb.auth.getSession()).data.session || { user: {} }).user.email);
+    const linkFor = async (who) => {
+      await fetch(BASE + "/auth/v1/recover", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: who }) });
+      return (await (await fetch(BASE + "/__mail?email=" + encodeURIComponent(who))).json()).recovery;
+    };
+    await go(p8, "/?token_hash=" + (await linkFor("sofia@test.ar")) + "&type=recovery");
+    const box = await p8.locator(".authmodal").innerText().catch(() => "");
+    ok("D64: el link de otra cuenta pregunta antes (y la sesión sigue siendo la de antes)",
+      /otra cuenta/.test(box) && box.includes("ruta@test.ar") && box.includes("sofia@test.ar") && (await email()) === "ruta@test.ar", box.slice(0, 200));
+    await p8.click(".authmodal .btn-pri[data-act=linkKeep]");
+    await wait(p8, 500);
+    ok("D64: «Seguir como» deja la cuenta de antes", !(await p8.locator(".authmodal").count()) && (await email()) === "ruta@test.ar");
+    await go(p8, "/?token_hash=" + (await linkFor("sofia@test.ar")) + "&type=recovery");
+    await p8.click(".authmodal [data-act=linkSwitch]");
+    await p8.waitForLoadState("load"); await ready(p8); await wait(p8, 900);
+    ok("D64: «Entrar como» cambia a la cuenta del link (recuperación → contraseña nueva)",
+      (await email()) === "sofia@test.ar" && (await st(p8)).view === "newpass", (await email()) + " " + (await st(p8)).view);
+    // un link de la misma cuenta no pregunta
+    await go(p8, "/?token_hash=" + (await linkFor("sofia@test.ar")) + "&type=recovery");
+    ok("D64: un link de la misma cuenta entra sin preguntar", !(await p8.locator(".authmodal").count()) && (await st(p8)).view === "newpass");
+    await p8.context().close();
+  }
+
   // ---------- 9. C02: recargar vuelve a la misma pantalla, aunque el hosting mande la recarga al inicio ----------
   {
     const p9 = await nueva();

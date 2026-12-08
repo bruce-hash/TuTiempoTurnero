@@ -2,12 +2,15 @@ import { openAuth } from "./auth.js";
 import { registerClick } from "./registro.js";
 import { LIVE, sb } from "../config.js";
 import { demoStash } from "../demo/usuarios.js";
+import { errMsg } from "../lib/errores.js";
+import { switchToLink } from "../lib/link-ingreso.js";
 import { setPending } from "../lib/pendiente.js";
 import { pr } from "../lib/prestadores.js";
 import { forgetPushHere } from "../lib/push.js";
 import { S } from "../state.js";
 import { store } from "../store.js";
 import { render } from "../ui/render.js";
+import { toast } from "../ui/toast.js";
 import { rememberOpener, returnFocus } from "../ui/ingreso.js";
 
 // D33: lo que pasa cuando una cuenta de negocio intenta algo de cliente (reservar, seguir, avisarme): un aviso con la
@@ -55,7 +58,30 @@ registerClick("bizSwitch", async (ev, el, act) => {
   }
   openAuth(el, { keepPending: true });
 });
+// D64 (S09): el link de ingreso era de otra cuenta. Seguir con la de ahora (la sesión del link no se guarda) o cambiar
+registerClick("linkKeep", (ev, el, act) => {
+  const now = S.linkAsk && S.linkAsk.now;
+  S.linkAsk = null;
+  render();
+  toast(now ? `Seguís como ${now}.` : "Seguís con tu cuenta.");
+});
+registerClick("linkSwitch", async (ev, el, act) => {
+  el.disabled = true;
+  try {
+    // las notificaciones de este dispositivo eran de la cuenta de antes
+    await switchToLink(() => forgetPushHere());
+  } catch (err) {
+    S.linkAsk = null;
+    render();
+    toast(/expired|invalid/i.test(err.message || "") ? "El link venció o ya se usó. Pedí uno nuevo." : errMsg(err));
+  }
+});
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && S.linkAsk) {
+    S.linkAsk = null;
+    render();
+    return;
+  }
   if (ev.key === "Escape" && S.bizBlock) {
     S.bizBlock = null;
     render();
