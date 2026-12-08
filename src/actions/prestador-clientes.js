@@ -367,7 +367,7 @@ registerClick("folOfferGo", (ev, el, act) => {
   const fol = (store.FOLLOWERS || []).find((item) => item.id === el.dataset.id);
   const [day, from] = el.dataset.g.split("|");
   el.disabled = true;
-  sendOffer(day, from, el.dataset.z, el.dataset.id, fol && fol.name).then((done) => {
+  sendOffer(day, from, el.dataset.z, el.dataset.id, fol && fol.name, el.dataset.st ? +el.dataset.st : null).then((done) => {
     if (done) {
       S.offerFor = null;
       render();

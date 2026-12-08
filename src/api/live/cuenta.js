@@ -173,6 +173,9 @@ export const liveCuenta = {
             stamped: !!row.stamped,
             // D45: ese profesional no le muestra horarios (sin «Reprogramar» ni «Reservar de nuevo»)
             noSlots: !!row.no_slots,
+            // F1: con quién (el nombre como lo cargó el negocio, D68 (15))
+            staff: row.staff_id == null ? null : row.staff_id,
+            staffName: row.staff_name && row.staff_name !== row.provider_name ? row.staff_name : "",
           },
           isoToLocal(row.starts_at),
         );

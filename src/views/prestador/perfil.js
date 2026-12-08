@@ -16,6 +16,7 @@ import { vMensajes } from "./mensajes.js";
 import { setupSteps } from "./verificacion.js";
 import { termPicker } from "./plazo.js";
 import { ic } from "../../ui/iconos.js";
+import { equipoCard } from "./equipo.js";
 
 // editor de rubros y servicios: trabaja sobre una copia (S.edSvcs) que se crea al abrirlo
 function svcEditor(prov) {
@@ -227,6 +228,7 @@ export function vBPerfil(prov) {
        .join("")}</div>
      <div class="err" id="sterr"></div><button class="btn btn-pri btn-block" type="submit">Guardar tarjetas</button></form>`;
   })()}
+  ${equipoCard()}
   <form class="panel" id="fDatos" novalidate><p class="lbl">Mis datos</p>
    <div class="f"><label for="dn">Nombre visible</label><input id="dn" value="${esc(prov.name)}" autocomplete="off"></div>
    <div class="f"><label for="dd">Descripción</label><textarea id="dd">${esc(prov.bio || "")}</textarea></div>

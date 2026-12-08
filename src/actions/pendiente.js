@@ -42,7 +42,7 @@ export async function resumePending() {
   }
   const base = profilePath(prov, pending.pid);
   if (pending.a === "reservar") {
-    await navigate(base + "/reservar?" + new URLSearchParams({ servicio: pending.svc, dia: pending.day, hora: pending.time }));
+    await navigate(base + "/reservar?" + new URLSearchParams({ servicio: pending.svc, dia: pending.day, hora: pending.time, ...(pending.con ? { con: pending.con } : {}) }));
     // C52: los precios del momento en la confirmación
     refreshPrices()
       .then((changed) => changed && S.view === "checkoutT" && render())

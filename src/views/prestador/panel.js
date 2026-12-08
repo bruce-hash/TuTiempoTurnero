@@ -12,6 +12,7 @@ import { vBStats } from "./estadisticas.js";
 import { vBFinanzas } from "./finanzas.js";
 import { vBHorarios } from "./horarios.js";
 import { vBPerfil } from "./perfil.js";
+import { vBEquipo } from "./equipo.js";
 import { vBProductos } from "./productos.js";
 import { setupCard } from "./verificacion.js";
 import { suspendedBanner } from "./suspendida.js";
@@ -42,7 +43,8 @@ export function vBarbero() {
       productos: () => vBProductos(),
       stats: () => vBStats(),
       comunidad: () => vBComunidad(prov),
-      perfil: () => vBPerfil(prov),
+      // F1: Perfil → Equipo (/panel/perfil?ver=equipo)
+      perfil: () => (S.perfVer === "equipo" ? vBEquipo() : vBPerfil(prov)),
     }[S.btab] || (() => vBAgendaT())
   )();
   // en la compu: menú lateral (cabecera y pestañas) y la sección a la derecha; en el celular, todo en una columna, en el

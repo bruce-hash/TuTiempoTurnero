@@ -95,6 +95,58 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (`openPreference`): quien llama valida los holds; el monto sale de la base.
     Toda inserción en `bookings` hace fila por negocio (trigger `bookings_insert_queue`, candado de la transacción): sin
     él, reservas a la vez del mismo horario podían terminar en «deadlock detected» en vez de `slot_taken`.
+  - F1 · Empleados (D50, D55, D56, D68), parte 1 (base): cada negocio tiene integrantes (`provider_staff`; el titular,
+    `is_default`, lo crea un trigger al dar de alta el negocio; `user_id` previsto para cuentas de integrantes, sin grant),
+    `service_staff` (quién hace cada servicio; un servicio nuevo va a todos los activos), `staff_hours` (horario propio si
+    `own_hours`) y `booking_staff_log`. Todo turno de la app o a mano tiene `staff_id`; un bloqueo con `staff_id` null es de
+    todo el local. `bookings_no_overlap_lane` reemplaza a `bookings_no_overlap` (un carril por integrante más el del local) y
+    `bookings_staff_guard` completa el único integrante activo (con varios, `staff_required`) y frena un compromiso nuevo con
+    un integrante inactivo (`staff_unavailable` como `exclusion_violation` → `slot_taken`/devolución).
+    `bookings.charge_account_id` (D50): la cuenta que tiene que cobrar; null = la principal (en F1, siempre null).
+    Parte 2a (turnero): `staff_hours_of`, `staff_slot_starts`/`staff_slot_fits` (la cuenta de `slot_starts` por carril:
+    sus turnos y los bloqueos del local; un día 🏖️ del local o suyo sin horarios); `slot_starts`/`slot_fits` conservan su
+    firma y son el carril del titular; `next_free_slot` mira a todos los activos con algún servicio; `provider_busy` suma
+    `staff_id`, `get_provider` suma `staff`, `my_bookings` suma `staff_id`/`staff_name` y `provider_occupancy` acepta `p_staff`.
+    Parte 2b (panel, solo por funciones con `my_provider()`): `staff_save` (alta/edición y servicios; hasta 20 activos,
+    nombre único entre activos), `staff_hours_save` (horario propio de una vez), `staff_set_active` (no con turnos futuros:
+    `staff_has_bookings` con la lista en DETAIL; no el último, `last_staff`) y `service_staff_set`. Ninguna cancela ni mueve
+    turnos: devuelven `affected` (los turnos futuros que quedaron afuera) y un servicio activo nunca queda sin nadie
+    (`service_without_staff`).
+    Parte 2c-1: `booking_reassign` (un turno confirmado que no empezó pasa a otro integrante activo que hace el servicio y
+    trabaja a esa hora; carril ocupado → `slot_taken`; queda en `booking_staff_log`) y el aviso nuevo `reassign` al cliente
+    de la app (campanita, push y email; ref `turno-integrante-momento`, `message_booking_id`; si vuelve a cambiar antes de
+    mandarse, el viejo se saltea). `{profesional}` en los mensajes del negocio: el nombre de quien atiende, como lo cargó el negocio.
+    Parte 2c-2: `block_days(..., p_staff)` (vacaciones de un integrante, D68 (4): con turnos confirmados en esos días,
+    `staff_has_bookings` con la lista y no bloquea; si no, vencen sus reservas en pago y su 🏖️ va en su carril sin pisar los
+    bloqueos del local; nunca cancela) y `offer_slot(..., p_staff)` (una oferta es de un integrante; sin elegir, el único
+    activo, si no `staff_required`; `my_messages` trae `slot.staff_id`/`staff_name`). Cerrar todo el local no borra las vacaciones de
+    un integrante: quedan dormidas (`expired`) y `bookings_block_reopen` las reactiva si el local reabre ese día.
+    Parte 3 (reserva): `book_slot(..., p_staff)` → `book_slot_core` con integrante: uno elegido (activo y que haga el
+    servicio: `bad_staff`/`staff_unavailable`) o «Cualquiera» con `staff_candidates` (D55/D56: la principal si hace el
+    servicio y está libre; si no, menos minutos ocupados ese día y después el orden de alta; si se ocupa en ese instante,
+    el siguiente). Una serie va toda con el mismo (D68 (11)). `charge_account_for` es la única que decide la cuenta que
+    cobra (`bookings.charge_account_id`; en F1 null = la principal).
+    Pruebas en `pruebas/test_empleados.py`.
+    Frontend 3b, parte 1 (equipo): `src/lib/equipo.js` (`store.STAFF[pid]`: `staffAll`/`staffActive`/`hasTeam`/`whoDoes`/
+    `staffCfg`; el perfil público trae los activos de `get_provider`, el panel todos con `loadStaff`; en la demo cada negocio
+    arranca con su titular). Perfil → Equipo (`/panel/perfil?ver=equipo`, `S.perfVer`; `src/views/prestador/equipo.js`,
+    `src/actions/prestador-equipo.js`): alta, nombre tal como lo carga la dueña, servicios, horario propio (los mismos campos
+    que Horarios), «No atiendo» / dar de baja (con turnos por delante, los muestra y no deja) y volver a activar; la primera
+    vez, «¿Vos también atendés?» con su nombre. Los turnos del panel y los ocupados públicos traen `staff`.
+    Parte 2 (Agenda): carriles en `equipo.js` (`laneOf`: un bloqueo sin integrante es de todo el local; `inLane`, `soleStaff`);
+    `slotsFor(…, staff)`, `busyLane` y `freeGaps(day, pid, staff)` hacen la cuenta de `staff_slot_starts` para una persona.
+    Con equipo, la Agenda es de «Todos» o de una persona (`S.astaff`; los huecos y «Ofrecer» solo con una elegida);
+    agendar a mano elige «Lo atiende» (de los que hacen el servicio; arranca con la de la Agenda, D68 (14)), el bloqueo de
+    horario y el de días van «Para» todo el negocio o una persona (`block_days` con `p_staff`: si tiene turnos esos días,
+    primero se pasan o se cancelan) y «Pasárselo a otra persona del equipo» en el detalle (`booking_reassign`). Las ofertas
+    llevan su integrante (`offer_slot` con `p_staff`; la clave de lo ofrecido también).
+    Parte 3 (cliente): «¿Con quién?» en el turnero (`S.staffPick`, `conQuien`/`pickedStaff` en `equipo.js`; una lista en
+    `slotsFor` es «Cualquiera»: la unión de los horarios de quienes hacen el servicio), «Lo hacen …» en cada servicio, «Con …»
+    en la confirmación (`con=` en `/reservar` y en la reserva pendiente), `book_slot` con `p_staff`, «con …» en Mis turnos
+    (`my_bookings.staff_name`, sin el de un negocio borrado), la oferta «Reservar» arranca con su integrante, el aviso
+    «ahora es con …» lleva a «Ver turno» y `{profesional}` en los mensajes. /privacidad suma «Personas que atienden en cada
+    negocio» (D68 (15), a revisar con el abogado: `docs/11-legales.md`); al borrarse el negocio, los nombres se borran
+    (`provider_teardown`).
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −
@@ -255,7 +307,7 @@ el registro. Una función nueva = vista + `data-act` + `registerClick(...)` en e
   `developer`. Nunca commit directo a `main`. Commits chicos, en español.
 - Si trabajás en un entorno aislado, hacé push de la rama al terminar y avisá el nombre.
 - Ningún bloque termina con pruebas en rojo. Antes de cerrar cada bloque corré, según lo que tocaste:
-  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
+  `npm run sql:check`, `pruebas/test_db.py`, `pruebas/test_cobros.py`, `pruebas/test_emails.py`, `pruebas/test_push.py`, `pruebas/test_empleados.py`, `pruebas/test_concurrencia.py`, `pruebas/test_load.py` y `pruebas/test_mudanza.py` (base); `npm run test:funciones`, `npm run test:avisos` y `npm run test:webpush` si tocás las
   Edge Functions o los cobros (Deno 2.1.4, Postgres y PostgREST); `npm run test:unidad`, `npm run test:crawl`,
   `npm run test:ancho`, `npm run test:clicks` y `npm run test:sin-demo` (frontend); `npm run test:e2e`, `npm run test:rutas`, `npm run test:captcha`, `npm run test:verificar`, `npm run test:pwa`, `npm run test:partes` y `npm run test:comparar` (navegador
   real, necesitan Postgres y PostgREST: ver abajo); `npm run test:htaccess` y `npm run test:litespeed` si tocás el

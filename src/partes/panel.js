@@ -8,6 +8,7 @@ import "../actions/prestador-finanzas.js";
 import "../actions/prestador-horarios.js";
 import "../actions/feriados.js";
 import "../actions/prestador-perfil.js";
+import "../actions/prestador-equipo.js";
 import "../actions/prestador-productos.js";
 export { vBarbero } from "../views/prestador/panel.js";
 export { scheduleHorarios } from "../actions/prestador-horarios.js";

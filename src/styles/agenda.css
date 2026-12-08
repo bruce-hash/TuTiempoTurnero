@@ -109,3 +109,13 @@
 .ev-out{margin-left:6px;font-size:10px;font-weight:700;color:var(--warn);background:var(--warn-soft);border-radius:5px;padding:0 4px;vertical-align:1px}
 .ev.app .ev-out{color:var(--warn);background:var(--card)}
 .wd.closed.outh{opacity:1}.wd.closed.outh small{color:var(--warn)}
+/* F1 · Empleados (3b-2): la Agenda de todos o de una persona del equipo, quién atiende cada turno y «Pasar el turno» */
+.agstaff{margin-bottom:10px}
+.ev-st{font-weight:600;opacity:.75;margin-left:6px;font-size:.92em}
+.ev-st::before{content:"· "}
+.reasbox{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px}
+.reasbox select{width:100%}
+/* F1 · 3b-3: «¿Con quién?» en el turnero, quién hace cada servicio y con quién en la confirmación */
+.conq{margin:4px 0 10px}.conq .pk-gl{margin:0 0 6px}
+.conq-one{text-align:left;margin:0 0 8px}
+.svc-who{display:block;color:var(--muted);font-weight:600}

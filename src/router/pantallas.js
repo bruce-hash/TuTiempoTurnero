@@ -10,6 +10,7 @@ import { CAT_SLUGS } from "../lib/rubros.js";
 import { isReservedSlug } from "../lib/rutas.js";
 import { pickSvc, selDur } from "../lib/servicios.js";
 import { slotsFor } from "../lib/turnero.js";
+import { conQuien } from "../lib/equipo.js";
 import { S } from "../state.js";
 import { P, store } from "../store.js";
 import { svcByKey } from "../ui/sellos.js";
@@ -161,7 +162,10 @@ async function openCheckout(pid, params, path) {
   }
   pickSvc(prov, prov.svcs.indexOf(svc));
   S.day = day;
-  const free = slotsFor(pid, day, selDur(prov), S.reprog).list.some((slot) => slot.free && slot.time === time);
+  // F1: con quién (con=<id> en la dirección; sin él, «Cualquiera»)
+  const con = params.get("con");
+  S.staffPick = { pid: prov.id, id: /^\d+$/.test(con || "") ? +con : null };
+  const free = slotsFor(pid, day, selDur(prov), S.reprog, false, false, conQuien(prov)).list.some((slot) => slot.free && slot.time === time);
   if (!free) {
     S.slot = null;
     showClient("perfil");
@@ -212,6 +216,10 @@ function openPanel(parts, params, path) {
     const ver = params.get("ver");
     S.ctab = ver === "seguidores" || ver === "bloqueados" ? ver : "clientes";
     S.cliAsk = null;
+  }
+  // F1: /panel/perfil?ver=equipo
+  if (tab === "perfil") {
+    S.perfVer = params.get("ver") === "equipo" ? "equipo" : null;
   }
   const clientId = params.get("cliente");
   if (tab === "clientes" && clientId) {

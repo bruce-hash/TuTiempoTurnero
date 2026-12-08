@@ -13373,3 +13373,1607 @@ create trigger bookings_insert_queue before insert on public.bookings
 
 revoke all on function public.bookings_insert_queue() from public, anon, authenticated;
 
+-- ===================== 20261207150000_empleados.sql =====================
+-- F1 · Empleados (D50, D55, D56, D68), parte 1 de 3: tablas, columnas, datos y la no superposición por integrante.
+-- Análisis: docs/analisis/funcionalidad-empleados.md §5. Nada cambia para un negocio de una persona:
+--   · cada negocio tiene un TITULAR (provider_staff.is_default), también los borrados (sus turnos pasados quedan);
+--   · todos los servicios van al titular y todos los turnos de la app y a mano pasan a su carril;
+--   · los bloqueos de todo el local quedan con staff_id null y siguen frenando a todos;
+--   · bookings_no_overlap (un carril por negocio) pasa a bookings_no_overlap_lane (un carril por integrante más el del
+--     local), en la misma transacción: el error sigue siendo exclusion_violation (book_slot y confirm_payment_core no cambian);
+--   · bookings.charge_account_id (D50): la cuenta de Mercado Pago que tiene que cobrar ese turno; null = la principal.
+--     La escribe solo la reserva (parte 3); todos los turnos existentes quedan en null.
+-- El turnero, el panel y la reserva con integrante van en las partes 2 y 3.
+-- Idempotente (TODO_EN_UNO.sql dos veces, §5.0): tablas, columnas e índices con if not exists; constraints con guarda.
+
+-- ---------- Tablas ----------
+create table if not exists public.provider_staff (
+  id          bigint generated always as identity primary key,
+  provider_id bigint not null references public.providers(id) on delete cascade,
+  name        text   not null check (char_length(btrim(name)) between 1 and 40),
+  is_default  boolean not null default false,          -- el titular (la dueña o el dueño)
+  active      boolean not null default true,           -- false: «no atiendo» o dado de baja
+  own_hours   boolean not null default false,          -- false: usa provider_hours
+  sort        smallint not null default 0,
+  user_id     uuid null references auth.users(id) on delete set null,   -- D68 (2): previsto para las cuentas de los integrantes; null en F1
+  created_at  timestamptz not null default now(),
+  removed_at  timestamptz null,
+  unique (id, provider_id)                             -- para las claves foráneas compuestas (mismo negocio)
+);
+create unique index if not exists provider_staff_default on public.provider_staff (provider_id) where is_default;
+create unique index if not exists provider_staff_name on public.provider_staff (provider_id, lower(btrim(name))) where active;
+create unique index if not exists provider_staff_user on public.provider_staff (user_id) where user_id is not null;
+create index if not exists provider_staff_provider on public.provider_staff (provider_id, active, sort);
+
+create unique index if not exists services_id_provider on public.services (id, provider_id);
+create table if not exists public.service_staff (
+  service_id  bigint not null,
+  staff_id    bigint not null,
+  provider_id bigint not null references public.providers(id) on delete cascade,
+  primary key (service_id, staff_id),
+  foreign key (service_id, provider_id) references public.services(id, provider_id) on delete cascade,
+  foreign key (staff_id, provider_id) references public.provider_staff(id, provider_id) on delete cascade
+);
+create index if not exists service_staff_staff on public.service_staff (staff_id);
+
+-- horario propio: solo cuenta si own_hours (con own_hours, un día sin filas es un día que no trabaja)
+create table if not exists public.staff_hours (
+  staff_id bigint   not null references public.provider_staff(id) on delete cascade,
+  dow      smallint not null check (dow between 0 and 6),
+  shift    smallint not null check (shift in (1,2)),
+  opens    time not null,
+  closes   time not null,
+  check (closes > opens),
+  primary key (staff_id, dow, shift)
+);
+
+-- quién cambió el integrante de un turno
+create table if not exists public.booking_staff_log (
+  id         bigint generated always as identity primary key,
+  booking_id bigint not null references public.bookings(id) on delete cascade,
+  from_staff bigint references public.provider_staff(id),
+  to_staff   bigint not null references public.provider_staff(id),
+  by_user    uuid references auth.users(id) on delete set null,
+  at         timestamptz not null default now()
+);
+create index if not exists booking_staff_log_booking on public.booking_staff_log (booking_id, at);
+
+-- ---------- Columnas ----------
+alter table public.bookings add column if not exists staff_id bigint;
+alter table public.bookings add column if not exists charge_account_id bigint;
+alter table public.slot_offers add column if not exists staff_id bigint;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'bookings_staff_fk') then
+    alter table public.bookings add constraint bookings_staff_fk
+      foreign key (staff_id, provider_id) references public.provider_staff(id, provider_id);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'bookings_charge_account_fk') then
+    alter table public.bookings add constraint bookings_charge_account_fk
+      foreign key (charge_account_id) references public.mp_accounts(id);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'slot_offers_staff_fk') then
+    alter table public.slot_offers add constraint slot_offers_staff_fk
+      foreign key (staff_id, provider_id) references public.provider_staff(id, provider_id) on delete cascade;
+  end if;
+end $$;
+create index if not exists bookings_staff_time on public.bookings (staff_id, starts_at) where staff_id is not null;
+create index if not exists bookings_charge_account_hold on public.bookings (charge_account_id) where status = 'hold';
+
+-- ---------- Datos existentes (en este orden, §5.3) ----------
+-- 1. titular de todos los negocios, también los borrados (inactivo)
+insert into public.provider_staff (provider_id, name, is_default, active)
+select p.id, coalesce(nullif(left(btrim(p.name), 40), ''), 'Titular'), true, p.status <> 'deleted'
+  from public.providers p
+ where not exists (select 1 from public.provider_staff s where s.provider_id = p.id and s.is_default);
+-- 2. todos los servicios al titular
+insert into public.service_staff (service_id, staff_id, provider_id)
+select sv.id, s.id, sv.provider_id
+  from public.services sv join public.provider_staff s on s.provider_id = sv.provider_id and s.is_default
+on conflict do nothing;
+-- 3. los turnos de la app y a mano, al carril del titular (ningún trigger de bookings corre con update of staff_id:
+--    no salen avisos ni cambia la caja). Los bloqueos quedan de todo el local (staff_id null).
+update public.bookings b set staff_id = s.id
+  from public.provider_staff s
+ where s.provider_id = b.provider_id and s.is_default and b.source in ('app','manual') and b.staff_id is null;
+
+-- ---------- Altas automáticas ----------
+-- negocio nuevo → su titular (así no se redefine register_provider)
+create or replace function public.providers_default_staff() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.provider_staff (provider_id, name, is_default, active)
+  values (new.id, coalesce(nullif(left(btrim(new.name), 40), ''), 'Titular'), true, true)
+  on conflict do nothing;
+  return null;
+end $$;
+revoke all on function public.providers_default_staff() from public, anon, authenticated;
+drop trigger if exists providers_default_staff on public.providers;
+create trigger providers_default_staff after insert on public.providers
+  for each row execute function public.providers_default_staff();
+
+-- servicio nuevo → a todos los integrantes activos (D68 (10)); con uno solo, lo de hoy
+create or replace function public.services_default_staff() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.service_staff (service_id, staff_id, provider_id)
+  select new.id, s.id, new.provider_id from public.provider_staff s where s.provider_id = new.provider_id and s.active
+  on conflict do nothing;
+  return null;
+end $$;
+revoke all on function public.services_default_staff() from public, anon, authenticated;
+drop trigger if exists services_default_staff on public.services;
+create trigger services_default_staff after insert on public.services
+  for each row execute function public.services_default_staff();
+
+-- ---------- No superposición por integrante (§5.4), en la misma transacción ----------
+alter table public.bookings drop constraint if exists bookings_no_overlap;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'bookings_no_overlap_lane') then
+    -- un carril por integrante; un bloqueo del local (staff_id null) es un rango sin límites que se pisa con todos
+    alter table public.bookings add constraint bookings_no_overlap_lane exclude using gist (
+      provider_id with =,
+      (case when staff_id is null then '(,)'::int8range else int8range(staff_id, staff_id, '[]') end) with &&,
+      during with &&)
+    where (status in ('hold','confirmed','done'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'bookings_staff_required') then
+    alter table public.bookings add constraint bookings_staff_required check (source = 'block' or staff_id is not null);
+  end if;
+end $$;
+
+-- Completa y valida el integrante de un turno (después de los datos, así el paso 3 no lo dispara):
+--   1. un turno de la app o a mano sin integrante va al único integrante activo; con más de uno, 'staff_required'
+--      (una app vieja sigue agendando en un negocio de una persona; D68 (14): con «no atiendo», nunca a la dueña);
+--   2. un compromiso nuevo con un integrante inactivo da 'staff_unavailable' como exclusion_violation: la reserva lo
+--      muestra como slot_taken y un pago tardío se devuelve (confirm_payment_core no cambia). «Deshacer asistió»
+--      (done → confirmed) no es un compromiso nuevo y no se frena.
+create or replace function public.bookings_staff_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare n int; v_active boolean;
+begin
+  if new.source not in ('app','manual') then return new; end if;
+  if new.staff_id is null then
+    select count(*), min(id) into n, new.staff_id from public.provider_staff where provider_id = new.provider_id and active;
+    if n > 1 then raise exception 'staff_required'; end if;
+    if n = 0 then   -- sin nadie activo (negocio borrado): el titular, y lo que sigue decide
+      select id into new.staff_id from public.provider_staff where provider_id = new.provider_id and is_default;
+    end if;
+  end if;
+  if new.status in ('hold','confirmed') and (
+       tg_op = 'INSERT'
+       or (old.status in ('hold','expired') and new.status = 'confirmed')
+       or new.staff_id is distinct from old.staff_id) then
+    select active into v_active from public.provider_staff where id = new.staff_id for share;
+    if not coalesce(v_active, false) then
+      raise exception 'staff_unavailable' using errcode = 'exclusion_violation';
+    end if;
+  end if;
+  return new;
+end $$;
+revoke all on function public.bookings_staff_guard() from public, anon, authenticated;
+drop trigger if exists bookings_staff_guard on public.bookings;
+create trigger bookings_staff_guard before insert or update of status, staff_id on public.bookings
+  for each row execute function public.bookings_staff_guard();
+
+-- ---------- RLS y grants (H32): se lee el negocio propio (o el admin); se escribe solo por funciones ----------
+alter table public.provider_staff enable row level security;
+alter table public.service_staff enable row level security;
+alter table public.staff_hours enable row level security;
+alter table public.booking_staff_log enable row level security;
+revoke all on public.provider_staff, public.service_staff, public.staff_hours, public.booking_staff_log from public, anon, authenticated;
+grant select (id, provider_id, name, is_default, active, own_hours, sort) on public.provider_staff to authenticated;   -- user_id, no
+grant select on public.service_staff, public.booking_staff_log to authenticated;
+grant select on public.provider_staff, public.service_staff, public.staff_hours, public.booking_staff_log to service_role;
+grant select on public.staff_hours to authenticated;
+drop policy if exists provider_staff_read on public.provider_staff;
+create policy provider_staff_read on public.provider_staff for select to authenticated
+  using (provider_id = (select public.my_provider()) or (select public.is_admin()));
+drop policy if exists service_staff_read on public.service_staff;
+create policy service_staff_read on public.service_staff for select to authenticated
+  using (provider_id = (select public.my_provider()) or (select public.is_admin()));
+drop policy if exists staff_hours_read on public.staff_hours;
+create policy staff_hours_read on public.staff_hours for select to authenticated
+  using (exists (select 1 from public.provider_staff s where s.id = staff_id
+                  and (s.provider_id = (select public.my_provider()) or (select public.is_admin()))));
+drop policy if exists booking_staff_log_read on public.booking_staff_log;
+create policy booking_staff_log_read on public.booking_staff_log for select to authenticated
+  using (exists (select 1 from public.bookings b where b.id = booking_id
+                  and (b.provider_id = (select public.my_provider()) or (select public.is_admin()))));
+-- turno a mano con integrante (D68 (14)); charge_account_id no: la escribe solo la reserva
+grant insert (staff_id) on public.bookings to authenticated;
+
+-- ===================== 20261207160000_empleados_turnero.sql =====================
+-- F1 · Empleados (D50, D68), parte 2a: el turnero por integrante y lo que lee la app.
+-- Análisis: docs/analisis/funcionalidad-empleados.md §8.1 y §8.4. Con un solo integrante todo da lo mismo que hoy.
+--   · staff_hours_of: las franjas de un integrante (las suyas si tiene horario propio; si no, las del negocio);
+--   · staff_slot_starts / staff_slot_fits: la cuenta de slot_starts (D31, feriados D39) para el carril de un integrante:
+--     choca con sus turnos y con los bloqueos de todo el local; un día de vacaciones del local o suyo no tiene horarios;
+--   · slot_starts / slot_fits conservan su firma (§5.0: no se les agregan parámetros) y pasan a ser el carril del titular;
+--   · next_free_slot: el primer horario libre de cualquier integrante activo que haga algún servicio activo;
+--   · provider_busy suma staff_id (una app vieja ignora la columna); get_provider suma 'staff';
+--   · my_bookings suma staff_id y staff_name; provider_occupancy acepta un integrante (D68 (13)).
+-- Las funciones del panel (alta de integrantes, horarios, bajas, reasignar, vacaciones, ofertas) van en la parte 2b.
+
+-- ---------- Franjas de un integrante ----------
+create or replace function public.staff_hours_of(p_staff bigint, p_dow int)
+returns table (opens time, closes time)
+language sql stable security definer set search_path = public as $$
+  select h.opens, h.closes from public.staff_hours h join public.provider_staff s on s.id = h.staff_id
+   where h.staff_id = p_staff and s.own_hours and h.dow = p_dow
+  union all
+  select h.opens, h.closes from public.provider_hours h join public.provider_staff s on s.provider_id = h.provider_id
+   where s.id = p_staff and not s.own_hours and h.dow = p_dow
+  order by 1
+$$;
+
+-- ---------- El turnero de un integrante (misma cuenta que slot_starts, 20261110240000_feriados_cerrados.sql) ----------
+create or replace function public.staff_slot_starts(pid bigint, p_staff bigint, p_day date, p_dur int, p_ignore bigint default null)
+returns setof timestamp
+language plpgsql stable security definer set search_path = public as $$
+declare tz text := public.provider_tz(pid); h record; p timestamp; e timestamptz;
+begin
+  if pid is null or p_staff is null or p_day is null or coalesce(p_dur, 0) <= 0 then return; end if;
+  if not exists (select 1 from public.provider_staff where id = p_staff and provider_id = pid) then return; end if;
+  -- feriado cerrado (D39): sin horarios; los turnos que ya tenía ese día siguen en pie
+  if public.holiday_closed(pid, p_day) then return; end if;
+  -- día de vacaciones del local o del integrante: sin horarios (aunque el integrante tenga un horario más largo)
+  if exists (select 1 from public.bookings b
+              where b.provider_id = pid and b.source = 'block' and coalesce(b.service_name, '') like '🏖️%'
+                and b.status in ('hold','confirmed','done') and (b.staff_id is null or b.staff_id = p_staff)
+                and b.starts_at >= p_day::timestamp at time zone tz and b.starts_at < (p_day + 1)::timestamp at time zone tz) then
+    return;
+  end if;
+  for h in select * from public.staff_hours_of(p_staff, extract(dow from p_day)::int) loop
+    p := p_day + h.opens;
+    while p + make_interval(mins => p_dur) <= p_day + h.closes loop
+      select max(b.busy_until) into e from public.bookings b
+       where b.provider_id = pid and (b.staff_id = p_staff or b.staff_id is null)
+         and b.status in ('hold','confirmed','done') and b.id is distinct from p_ignore
+         and b.during && tstzrange(p at time zone tz, (p + make_interval(mins => p_dur)) at time zone tz, '[)');
+      if e is null then
+        return next p;
+        p := p + make_interval(mins => p_dur);
+      else
+        p := greatest(e at time zone tz, p + interval '1 minute');
+      end if;
+    end loop;
+  end loop;
+end $$;
+
+create or replace function public.staff_slot_fits(pid bigint, p_staff bigint, local_start timestamp, dur int) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.staff_slot_starts(pid, p_staff, local_start::date, dur) s where s = local_start)
+$$;
+
+-- slot_starts y slot_fits (misma firma): el carril del titular. Con un solo integrante, lo de siempre
+create or replace function public.slot_starts(pid bigint, p_day date, p_dur int, p_ignore bigint default null)
+returns setof timestamp
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return query select * from public.staff_slot_starts(pid,
+    (select id from public.provider_staff where provider_id = pid and is_default), p_day, p_dur, p_ignore);
+end $$;
+
+-- ---------- Primer horario libre (tarjetas del listado): de cualquier integrante activo con algún servicio ----------
+create or replace function public.next_free_slot(pid bigint, dur int default null) returns timestamptz
+language plpgsql stable security definer set search_path = public as $$
+declare tz text := public.provider_tz(pid); st record; d int; t timestamp; now_l timestamp; dd int; day date;
+        crew bigint[];
+begin
+  if public.client_blocked(pid, auth.uid()) then return null; end if;
+  select * into st from public.provider_settings where provider_id = pid;
+  if st is null or not st.online or not public.provider_can_charge(pid) then return null; end if;
+  dd := coalesce(dur, (select min(duration_min) from public.services where provider_id = pid and active));
+  if dd is null then return null; end if;
+  crew := array(select s.id from public.provider_staff s
+                 where s.provider_id = pid and s.active
+                   and exists (select 1 from public.service_staff ss join public.services sv on sv.id = ss.service_id and sv.active
+                                where ss.staff_id = s.id)
+                 order by s.sort, s.id);
+  if cardinality(crew) = 0 then return null; end if;
+  now_l := (now() at time zone tz) + make_interval(mins => st.notice_min);
+  for d in 0 .. st.ahead_days - 1 loop
+    day := (now() at time zone tz)::date + d;
+    -- por día, el mínimo entre los integrantes: corta en el primer día con algún hueco
+    select min(x) into t from unnest(crew) c(sid), lateral public.staff_slot_starts(pid, c.sid, day, dd) x where x >= now_l;
+    if t is not null then return t at time zone tz; end if;
+  end loop;
+  return null;
+end $$;
+
+-- ---------- Ocupados públicos: suma staff_id (una app vieja ignora la columna); sigue sin datos del cliente ----------
+drop function if exists public.provider_busy(bigint, date, date);
+create or replace function public.provider_busy(pid bigint, p_from date, p_to date)
+returns table (starts_at timestamptz, ends_at timestamptz, day_block boolean, staff_id bigint)
+language sql stable security definer set search_path = public as $$
+  select b.starts_at, b.busy_until, (b.source = 'block' and coalesce(b.service_name, '') like '🏖️%'), b.staff_id
+    from public.bookings b
+   where b.provider_id = pid and b.status in ('hold','confirmed','done')
+     and b.starts_at >= p_from::timestamp at time zone public.provider_tz(pid)
+     and b.starts_at <  (least(p_to, p_from + 140) + 1)::timestamp at time zone public.provider_tz(pid)
+   order by b.starts_at
+   limit 5000
+$$;
+revoke all on function public.provider_busy(bigint, date, date) from public;
+grant execute on function public.provider_busy(bigint, date, date) to anon, authenticated, service_role;
+
+-- ---------- Perfil público: suma 'staff' (integrantes activos, sus servicios y su horario) ----------
+-- copia de 20261110190000_eliminar_bloquear.sql; un servicio sin ningún integrante activo no aparece en ningún 'staff'.
+-- Con sesión del bloqueado (D45), sin horarios, como 'hours'.
+create or replace function public.get_provider(pid bigint) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when p.id is null then null else jsonb_build_object(
+    'id', p.id, 'slug', p.slug, 'name', p.name, 'bio', p.bio, 'address', p.address, 'instagram', p.instagram,
+    'hue', p.hue, 'photo_path', p.photo_path, 'rating_avg', p.rating_avg, 'rating_count', p.rating_count, 'followers', p.followers,
+    'dni_verified', p.dni_verified, 'tz', c.tz, 'can_charge', public.provider_can_charge(p.id),
+    'categories', (select coalesce(jsonb_agg(pc.category_id order by pc.is_primary desc, pc.category_id), '[]') from public.provider_categories pc where pc.provider_id = p.id),
+    'services', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'duration', s.duration_min, 'price', s.price, 'category', s.category_id,
+                   'repeat_days', s.repeat_days, 'prep_note', s.prep_note, 'stamp_goal', s.stamp_goal,
+                   'addons', (select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'price', a.price, 'duration', a.duration_min) order by a.sort, a.id), '[]')
+                              from public.service_addons a where a.service_id = s.id and a.active)) order by s.category_id, s.sort, s.price), '[]')
+                 from public.services s where s.provider_id = p.id and s.active),
+    'settings', (select to_jsonb(st) from public.provider_settings st where st.provider_id = p.id),
+    'hours', case when x.no_slots then '[]'::jsonb else
+              (select coalesce(jsonb_agg(jsonb_build_object('dow', h.dow, 'shift', h.shift, 'opens', to_char(h.opens,'HH24:MI'), 'closes', to_char(h.closes,'HH24:MI'))), '[]')
+               from public.provider_hours h where h.provider_id = p.id) end,
+    'staff', (select coalesce(jsonb_agg(jsonb_build_object(
+                'id', s.id, 'name', s.name, 'sort', s.sort, 'own_hours', s.own_hours,
+                'services', (select coalesce(jsonb_agg(ss.service_id order by ss.service_id), '[]') from public.service_staff ss
+                              join public.services sv on sv.id = ss.service_id and sv.active where ss.staff_id = s.id),
+                'hours', case when x.no_slots or not s.own_hours then '[]'::jsonb else
+                          (select coalesce(jsonb_agg(jsonb_build_object('dow', h.dow, 'shift', h.shift, 'opens', to_char(h.opens,'HH24:MI'), 'closes', to_char(h.closes,'HH24:MI'))), '[]')
+                           from public.staff_hours h where h.staff_id = s.id) end) order by s.sort, s.id), '[]')
+              from public.provider_staff s where s.provider_id = p.id and s.active),
+    'reviews', (select coalesce(jsonb_agg(r), '[]') from (select id, author, stars, body, reply, created_at from public.reviews where provider_id = p.id order by created_at desc limit 20) r),
+    'media', (select coalesce(jsonb_agg(m), '[]') from (select id, storage_path, kind, label from public.media where provider_id = p.id order by created_at desc limit 24) m),
+    'following', exists (select 1 from public.follows f where f.provider_id = p.id and f.user_id = auth.uid()),
+    'my_stamps', coalesce((select jsonb_object_agg(lc.service_id::text, lc.stamps) from public.loyalty_cards lc where lc.provider_id = p.id and lc.user_id = auth.uid()), '{}'::jsonb),
+    'no_slots', x.no_slots
+  ) end
+  from public.providers p join public.cities c on c.id = p.city_id
+  cross join lateral (select public.client_blocked(p.id, auth.uid()) as no_slots) x
+  where p.id = pid and (p.status = 'active' or p.owner_id = auth.uid() or public.is_admin())
+$$;
+
+-- ---------- Mis turnos: con qué integrante (copia de 20261110190000_eliminar_bloquear.sql + staff_id y staff_name) ----------
+create or replace function public.my_bookings() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x order by x.starts_at desc), '[]') from (
+    select b.id, b.provider_id, b.service_id, p.name as provider_name, p.address, p.hue,
+           coalesce(sv.category_id, (select pc.category_id from public.provider_categories pc where pc.provider_id = p.id and pc.is_primary limit 1)) as category,
+           b.service_name, b.starts_at, b.ends_at, b.status, b.price, b.discount_pct, b.deposit, b.paid_mp, b.paid_wallet,
+           least(b.client_fee, b.app_fee) as client_fee, b.client_fee as fee_due, b.paid_mp_fee, b.mp_fee, b.mp_fee_pct, b.settle_by_provider, b.cashback, b.series_id, b.attendance_ok, b.addons, b.intake, c.tz, sv.repeat_days, sv.prep_note,
+           exists (select 1 from public.reviews r where r.booking_id = b.id) as reviewed, b.pay_method, p.photo_path,
+           exists (select 1 from public.loyalty_events le where le.booking_id = b.id and le.kind = 'earn') as stamped,
+           rf.amount as refund_amount, rf.done_at as refund_done_at, rf.reason as refund_reason,
+           case when rf.amount is null then null when rf.open then 'pending' else 'done' end as refund_status,
+           public.client_blocked(b.provider_id, b.client_id) as no_slots,
+           b.staff_id, ps.name as staff_name
+    from public.bookings b join public.providers p on p.id = b.provider_id join public.cities c on c.id = p.city_id
+    left join public.services sv on sv.id = b.service_id
+    left join public.provider_staff ps on ps.id = b.staff_id
+    left join lateral (select sum(r.amount)::int as amount, max(r.done_at) as done_at, min(r.reason) as reason,
+                              bool_or(r.status in ('pending','failed')) as open
+                       from public.refunds r where r.booking_id = b.id and r.status <> 'cancelled' having count(*) > 0) rf on true
+    where b.client_id = auth.uid() and b.source = 'app'
+    order by b.starts_at desc limit 200) x
+$$;
+
+-- ---------- Ocupación: de todo el negocio o de un integrante (D68 (13)) ----------
+drop function if exists public.provider_occupancy(date, date);
+create or replace function public.provider_occupancy(p_from date, p_to date, p_staff bigint default null)
+returns table (day date, hour int, busy_min int)
+language sql stable security definer set search_path = public as $$
+  with pid as (select public.my_provider() as id), tz as (select public.provider_tz((select id from pid)) as z),
+  b as (select (bk.starts_at at time zone tz.z) as s, (bk.ends_at at time zone tz.z) as e
+        from public.bookings bk, tz where bk.provider_id = (select id from pid) and bk.source <> 'block'
+          and bk.status in ('confirmed','done','no_show') and (p_staff is null or bk.staff_id = p_staff)
+          and bk.starts_at >= p_from::timestamp at time zone tz.z and bk.starts_at < (least(p_to, p_from + 400) + 1)::timestamp at time zone tz.z),
+  h as (select b.*, gs as hs from b, generate_series(date_trunc('hour', b.s), b.e - interval '1 second', interval '1 hour') gs)
+  select hs::date, extract(hour from hs)::int,
+         sum(extract(epoch from (least(e, hs + interval '1 hour') - greatest(s, hs))) / 60)::int
+  from h group by 1, 2 order by 1, 2
+$$;
+revoke all on function public.provider_occupancy(date, date, bigint) from public, anon;
+grant execute on function public.provider_occupancy(date, date, bigint) to authenticated;
+
+-- ---------- Permisos de las funciones nuevas: internas (las usan otras funciones de la base) ----------
+revoke all on function public.staff_hours_of(bigint, int), public.staff_slot_starts(bigint, bigint, date, int, bigint),
+  public.staff_slot_fits(bigint, bigint, timestamp, int) from public, anon, authenticated;
+grant execute on function public.staff_slot_starts(bigint, bigint, date, int, bigint) to service_role;
+revoke execute on function public.slot_starts(bigint, date, int, bigint) from public, anon, authenticated;
+grant execute on function public.slot_starts(bigint, date, int, bigint) to service_role;
+
+-- ===================== 20261207170000_empleados_panel.sql =====================
+-- F1 · Empleados (D68), parte 2b: el equipo desde el panel del negocio. Análisis: funcionalidad-empleados.md §8.3.
+-- Todo con my_provider() (el dueño), en una transacción y sin escribir las tablas directo:
+--   · staff_save: alta o edición de un integrante y sus servicios (hasta 20 activos, nombre único entre activos);
+--   · staff_hours_save: su horario propio, de una vez (o volver al del negocio);
+--   · staff_set_active: «no atiendo» o baja (no con turnos futuros, no el último, no dejando un servicio sin nadie)
+--     y volver a activarlo;
+--   · service_staff_set: quién hace un servicio (desde el editor de servicios).
+-- Ninguna cancela ni mueve turnos (D68 (10)): devuelven la lista de turnos futuros que quedaron afectados para que el
+-- dueño decida (reasignar llega en la parte 2c).
+
+-- nombre limpio: sin controles ni <>, sin espacios de más, de 1 a 40 letras
+create or replace function public.staff_clean_name(p_name text) returns text
+language sql immutable set search_path = public as $$
+  select nullif(left(btrim(regexp_replace(coalesce(p_name, ''), '[[:cntrl:]<>]', '', 'g')), 40), '')
+$$;
+
+-- turnos futuros vivos de un integrante (opcional: solo de ciertos servicios), como lista para el panel
+create or replace function public.staff_future_bookings(p_staff bigint, p_services bigint[] default null) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                               'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+    from public.bookings b
+   where b.staff_id = p_staff and b.source in ('app','manual') and b.starts_at > now()
+     and (b.status = 'confirmed' or (b.status = 'hold' and b.hold_expires_at > now()))
+     and (p_services is null or b.service_id = any(p_services))
+$$;
+
+-- ¿queda algún servicio activo del negocio sin ningún integrante activo?
+create or replace function public.staff_service_orphan(pid bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.services sv
+                  where sv.provider_id = pid and sv.active
+                    and not exists (select 1 from public.service_staff ss join public.provider_staff s on s.id = ss.staff_id and s.active
+                                     where ss.service_id = sv.id))
+$$;
+
+-- ---------- Alta o edición de un integrante ----------
+create or replace function public.staff_save(p_id bigint, p_name text, p_sort int default null, p_services bigint[] default null)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); nm text := public.staff_clean_name(p_name); s record; sid bigint;
+        removed bigint[] := '{}'; svcs bigint[];
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  if nm is null then raise exception 'bad_name'; end if;
+  if p_id is null then
+    if (select count(*) from public.provider_staff where provider_id = pid and active) >= 20 then raise exception 'too_many_staff'; end if;
+    if exists (select 1 from public.provider_staff where provider_id = pid and active and lower(btrim(name)) = lower(nm)) then
+      raise exception 'name_taken';
+    end if;
+    insert into public.provider_staff (provider_id, name, sort)
+    values (pid, nm, coalesce(p_sort, (select coalesce(max(sort), 0) + 1 from public.provider_staff where provider_id = pid)))
+    returning id into sid;
+  else
+    select * into s from public.provider_staff where id = p_id and provider_id = pid for update;
+    if s.id is null then raise exception 'not_found'; end if;
+    if s.active and exists (select 1 from public.provider_staff where provider_id = pid and active and id <> s.id
+                                                            and lower(btrim(name)) = lower(nm)) then
+      raise exception 'name_taken';
+    end if;
+    update public.provider_staff set name = nm, sort = coalesce(p_sort, sort) where id = s.id;
+    sid := s.id;
+  end if;
+  if p_services is not null then
+    svcs := array(select distinct x from unnest(p_services) x where x is not null);
+    if exists (select 1 from unnest(svcs) x where not exists (select 1 from public.services sv where sv.id = x and sv.provider_id = pid)) then
+      raise exception 'bad_service';
+    end if;
+    removed := array(select service_id from public.service_staff where staff_id = sid and service_id <> all(svcs));
+    delete from public.service_staff where staff_id = sid and service_id <> all(svcs);
+    insert into public.service_staff (service_id, staff_id, provider_id) select x, sid, pid from unnest(svcs) x on conflict do nothing;
+    if public.staff_service_orphan(pid) then raise exception 'service_without_staff'; end if;
+  end if;
+  return jsonb_build_object('id', sid,
+    'affected', case when cardinality(removed) > 0 then public.staff_future_bookings(sid, removed) else '[]'::jsonb end);
+end $$;
+
+-- ---------- Horario propio (o el del negocio), de una vez ----------
+-- p_hours: [{dow 0-6, shift 1|2, opens "HH:MI", closes "HH:MI"}]. No cancela turnos: devuelve los futuros que quedan afuera.
+create or replace function public.staff_hours_save(p_staff bigint, p_own boolean, p_hours jsonb default '[]') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); s record; tz text; out jsonb;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into s from public.provider_staff where id = p_staff and provider_id = pid for update;
+  if s.id is null then raise exception 'not_found'; end if;
+  if coalesce(p_own, false) then
+    if jsonb_typeof(coalesce(p_hours, '[]')) <> 'array' or jsonb_array_length(coalesce(p_hours, '[]')) > 14 then raise exception 'bad_hours'; end if;
+    begin
+      create temp table if not exists tt_staff_hours (dow smallint, shift smallint, opens time, closes time) on commit drop;
+      delete from tt_staff_hours;
+      insert into tt_staff_hours
+      select (x->>'dow')::smallint, (x->>'shift')::smallint, (x->>'opens')::time, (x->>'closes')::time
+        from jsonb_array_elements(coalesce(p_hours, '[]')) x;
+    exception when others then raise exception 'bad_hours';
+    end;
+    if exists (select 1 from tt_staff_hours where dow is null or dow not between 0 and 6 or shift not in (1,2)
+                                                or opens is null or closes is null or closes <= opens)
+       or exists (select 1 from tt_staff_hours group by dow, shift having count(*) > 1)
+       or exists (select 1 from tt_staff_hours a join tt_staff_hours b on a.dow = b.dow and a.shift < b.shift
+                   where a.opens < b.closes and b.opens < a.closes) then
+      raise exception 'bad_hours';
+    end if;
+    delete from public.staff_hours where staff_id = s.id;
+    insert into public.staff_hours (staff_id, dow, shift, opens, closes) select s.id, dow, shift, opens, closes from tt_staff_hours;
+  end if;
+  update public.provider_staff set own_hours = coalesce(p_own, false) where id = s.id;
+  -- turnos futuros que quedaron fuera del horario nuevo (no se cancelan: el dueño decide)
+  tz := public.provider_tz(pid);
+  select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                               'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+    into out
+    from public.bookings b
+   where b.staff_id = s.id and b.source in ('app','manual') and b.starts_at > now()
+     and (b.status = 'confirmed' or (b.status = 'hold' and b.hold_expires_at > now()))
+     and not exists (select 1 from public.staff_hours_of(s.id, extract(dow from b.starts_at at time zone tz)::int) h
+                      where (b.starts_at at time zone tz)::time >= h.opens and (b.ends_at at time zone tz)::time <= h.closes
+                        and (b.ends_at at time zone tz)::date = (b.starts_at at time zone tz)::date);
+  return jsonb_build_object('id', s.id, 'own_hours', coalesce(p_own, false), 'affected', out);
+end $$;
+
+-- ---------- «No atiendo» / baja, y volver a activar ----------
+-- El integrante se traba primero (for update): una reserva a la vez (que lo lee for share en bookings_staff_guard)
+-- espera o lo ve ya inactivo; sin bloqueo mutuo.
+create or replace function public.staff_set_active(p_staff bigint, p_active boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); s record; lst jsonb;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into s from public.provider_staff where id = p_staff and provider_id = pid for update;
+  if s.id is null then raise exception 'not_found'; end if;
+  if not coalesce(p_active, false) and s.active then
+    lst := public.staff_future_bookings(s.id);
+    if jsonb_array_length(lst) > 0 then
+      raise exception 'staff_has_bookings' using detail = lst::text;   -- D68 (8): primero reasignar o cancelar
+    end if;
+    if not exists (select 1 from public.provider_staff where provider_id = pid and active and id <> s.id) then
+      raise exception 'last_staff';                                    -- D68 (9): alguien tiene que atender
+    end if;
+    update public.provider_staff set active = false where id = s.id;
+    if public.staff_service_orphan(pid) then raise exception 'service_without_staff'; end if;
+  elsif coalesce(p_active, false) and not s.active then
+    if (select count(*) from public.provider_staff where provider_id = pid and active) >= 20 then raise exception 'too_many_staff'; end if;
+    if exists (select 1 from public.provider_staff where provider_id = pid and active and lower(btrim(name)) = lower(btrim(s.name))) then
+      raise exception 'name_taken';
+    end if;
+    update public.provider_staff set active = true where id = s.id;
+  end if;
+  return jsonb_build_object('id', s.id, 'active', coalesce(p_active, false));
+end $$;
+
+-- ---------- Quién hace un servicio ----------
+create or replace function public.service_staff_set(p_service bigint, p_staff bigint[]) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); sv record; ids bigint[]; removed bigint[]; out jsonb := '[]'; r bigint;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into sv from public.services where id = p_service and provider_id = pid;
+  if sv.id is null then raise exception 'not_found'; end if;
+  ids := array(select distinct x from unnest(coalesce(p_staff, '{}')) x where x is not null);
+  if exists (select 1 from unnest(ids) x where not exists (select 1 from public.provider_staff s where s.id = x and s.provider_id = pid)) then
+    raise exception 'bad_staff';
+  end if;
+  removed := array(select staff_id from public.service_staff where service_id = sv.id and staff_id <> all(ids));
+  delete from public.service_staff where service_id = sv.id and staff_id <> all(ids);
+  insert into public.service_staff (service_id, staff_id, provider_id) select sv.id, x, pid from unnest(ids) x on conflict do nothing;
+  if public.staff_service_orphan(pid) then raise exception 'service_without_staff'; end if;
+  foreach r in array removed loop
+    out := out || public.staff_future_bookings(r, array[sv.id]);
+  end loop;
+  return jsonb_build_object('service', sv.id, 'affected', out);
+end $$;
+
+-- ---------- Permisos ----------
+revoke all on function public.staff_future_bookings(bigint, bigint[]), public.staff_service_orphan(bigint)
+  from public, anon, authenticated;
+revoke all on function public.staff_save(bigint, text, int, bigint[]), public.staff_hours_save(bigint, boolean, jsonb),
+  public.staff_set_active(bigint, boolean), public.service_staff_set(bigint, bigint[]) from public, anon;
+grant execute on function public.staff_save(bigint, text, int, bigint[]), public.staff_hours_save(bigint, boolean, jsonb),
+  public.staff_set_active(bigint, boolean), public.service_staff_set(bigint, bigint[]) to authenticated;
+
+-- ===================== 20261207180000_empleados_reasignar.sql =====================
+-- F1 · Empleados (D68), parte 2c-1: reasignar un turno a otro integrante y avisarle al cliente.
+--   · booking_reassign: solo el dueño; un turno confirmado que no empezó pasa a otro integrante activo que hace ese
+--     servicio y trabaja a esa hora (su horario propio o el del negocio, D68 (5)); si su carril está ocupado, slot_taken
+--     (lo frena bookings_no_overlap_lane). Queda en booking_staff_log. No cambia precio, seña ni cobro.
+--   · aviso nuevo 'reassign' al cliente de la app (D68 (6)): campanita, push y email. ref = «turno-integrante-momento»
+--     (cada cambio, su aviso); si el turno vuelve a cambiar antes de mandarse, el viejo se saltea ('stale').
+--   · {profesional} en los mensajes del negocio (notify_booking): el nombre de quien atiende, como lo cargó el negocio (D68 (15)).
+
+-- ---------- Tipos de aviso ----------
+alter table public.client_messages drop constraint if exists client_messages_kind_check;
+alter table public.client_messages add constraint client_messages_kind_check
+  check (kind in ('msg','conf','r24','r2','rev','bday','cancel','offer','news','reassign'));
+alter table public.push_outbox drop constraint if exists push_outbox_kind_check;
+alter table public.push_outbox add constraint push_outbox_kind_check
+  check (kind in ('conf','r24','r2','rev','bday','cancel','new_booking','client_cancel','cobros','mp_reconnect','new_follower','offer','news','holiday',
+                  'account','msg','test','reassign')) not valid;
+alter table public.email_outbox drop constraint if exists email_outbox_kind_check;
+alter table public.email_outbox add constraint email_outbox_kind_check
+  check (kind in ('conf','r24','r2','rev','bday','cancel','account','new_booking','client_cancel','mp_linked','mp_reconnect','reassign'));
+
+-- el turno de un aviso: el ref es su id, o «id-integrante-momento» en 'reassign'
+create or replace function public.message_booking_id(p_kind text, p_ref text) returns bigint
+language sql immutable set search_path = public as $$
+  select case when p_kind = 'bday' then null
+              when p_ref ~ '^[0-9]{1,18}$' then p_ref::bigint
+              when p_kind = 'reassign' and p_ref ~ '^[0-9]{1,18}-' then split_part(p_ref, '-', 1)::bigint end
+$$;
+
+-- ---------- Push y email del aviso (como en 20261112130000_avisos_solos.sql y 20261026033854_emails.sql, más 'reassign') ----------
+create or replace function public.client_messages_push() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare bid bigint; starts timestamptz;
+begin
+  if new.kind not in ('conf','r24','r2','rev','bday','cancel','offer','news','msg','reassign') then return null; end if;
+  if new.kind in ('news','msg') then
+    perform public.push_enqueue(new.user_id, new.kind, 'message', new.id, null, now() + interval '2 days');
+    return null;
+  end if;
+  if new.kind = 'offer' then
+    -- la oferta vale hasta que empieza el horario
+    select o.starts_at into starts from public.slot_offers o where o.id = new.ref::bigint;
+    if starts is null then return null; end if;
+    perform public.push_enqueue(new.user_id, 'offer', 'message', new.id, null, starts);
+    return null;
+  end if;
+  select id, starts_at into bid, starts from public.bookings where id = public.message_booking_id(new.kind, new.ref);
+  perform public.push_enqueue(new.user_id, new.kind, 'message', new.id, bid,
+    -- un recordatorio vale hasta que empieza el turno; el resto, dos días
+    case when new.kind in ('r24','r2') and starts is not null then starts else now() + interval '2 days' end);
+  return null;
+end $$;
+
+create or replace function public.client_messages_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare bid bigint; starts timestamptz;
+begin
+  if new.kind not in ('conf','r24','r2','rev','bday','cancel','reassign') then return null; end if;
+  if public.email_optional(new.kind) and not coalesce((select email_notices from public.profiles where id = new.user_id), true) then
+    return null;
+  end if;
+  select id, starts_at into bid, starts from public.bookings where id = public.message_booking_id(new.kind, new.ref);
+  insert into public.email_outbox (message_id, user_id, kind, booking_id, expires_at)
+  values (new.id, new.user_id, new.kind, bid,
+          -- un recordatorio vale hasta que empieza el turno; el resto, dos días
+          case when new.kind in ('r24','r2') and starts is not null then starts else now() + interval '2 days' end)
+  on conflict (message_id) do nothing;
+  return null;
+end $$;
+
+-- ---------- {profesional} (como en 20261110190000_eliminar_bloquear.sql) ----------
+create or replace function public.notify_booking(bid bigint, k text) returns void
+language plpgsql security definer set search_path = public as $$
+declare b record; t record; p record; lt timestamp; body text; who text;
+        dias text[] := array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+begin
+  if bid is null then return; end if;
+  select * into b from public.bookings where id = bid;
+  if b is null or b.client_id is null or b.source <> 'app' then return; end if;
+  if k = 'cancel' then
+    if b.settle_by_provider then
+      select true as enabled, '{barberia} tuvo que cancelar tu turno del {dia} a las {hora}. {barberia} se va a comunicar con vos para devolverte la seña ($' ||
+             replace(to_char(b.paid_mp + b.paid_wallet, 'FM999,999,999'), ',', '.') || ') o pasarte el turno a otro día.' as body into t;
+    else
+      select true as enabled, '{barberia} tuvo que cancelar tu turno del {dia} a las {hora}.' ||
+             case when b.paid_mp > 0 then ' Te devolvemos todo lo que pagaste ($' || replace(to_char(b.paid_mp + least(b.client_fee, b.app_fee) + b.paid_mp_fee, 'FM999,999,999'), ',', '.') || ').' else '' end ||
+             case when public.client_blocked(b.provider_id, b.client_id) then '' else ' Reprogramalo cuando quieras desde Mis turnos: {link}' end as body into t;
+    end if;
+  else
+    select enabled, mt.body into t from public.message_templates mt where provider_id = b.provider_id and key = k;
+    if t is null or not t.enabled then return; end if;
+  end if;
+  select id, name, address, slug into p from public.providers where id = b.provider_id;
+  lt := b.starts_at at time zone public.provider_tz(b.provider_id);
+  -- F1 (D68 (6), (15)): {profesional} es el nombre de quien atiende, como lo cargó el negocio; sin integrante, el negocio
+  who := coalesce((select nullif(btrim(s.name), '') from public.provider_staff s where s.id = b.staff_id), p.name);
+  body := replace(replace(replace(replace(replace(replace(replace(t.body,
+            '{nombre}', split_part(coalesce(b.client_name, ''), ' ', 1)), '{barberia}', p.name),
+            '{dia}', dias[extract(dow from lt)::int + 1] || ' ' || extract(day from lt)::int || '/' || extract(month from lt)::int),
+            '{hora}', to_char(lt, 'HH24:MI')), '{direccion}', coalesce(p.address, '')), '{link}', public.provider_link(p.id, p.slug)), '{profesional}', who);
+  if k = 'rev' and exists (select 1 from public.loyalty_events where booking_id = bid and kind = 'earn') then
+    body := body || ' 🎟️ Sumaste 1 sello en tu tarjeta de ' || coalesce(b.service_name, 'este servicio') || '.';
+  end if;
+  insert into public.client_messages (provider_id, user_id, body, kind, ref)
+  values (b.provider_id, b.client_id, left(body, 600), k, bid::text) on conflict do nothing;
+end $$;
+
+-- ---------- Asuntos (como en 20261206200000_mp_refuerzo_cuentas.sql, más 'reassign') ----------
+create or replace function public.emails_due(p_limit int default 50)
+returns table (id bigint, to_email text, subject text, body text, provider_name text, site_url text, optional boolean, for_provider boolean)
+language plpgsql security definer set search_path = public as $$
+declare r record; skip text; subj text; site text := (select s.site_url from public.app_settings s where s.id);
+begin
+  for r in select o.id, o.kind, o.expires_at, o.user_id, coalesce(m.body, n.body) as body, m.ref as mref, coalesce(pm.name, pn.name) as pname,
+                  n.kind as nkind, n.ref as nref, n.provider_id as npid, pn.status as pstatus, (o.notice_id is not null) as to_provider,
+                  u.email, u.email_confirmed_at, coalesce(pr.email_notices, true) as wants, coalesce(pr.email_bookings, true) as wants_bk,
+                  b.status as bstatus, b.starts_at, b.staff_id as bstaff, b.provider_id as bpid, b.client_name,
+                  b.starts_at at time zone public.provider_tz(b.provider_id) as lt
+             from public.email_outbox o
+             left join public.client_messages m on m.id = o.message_id
+             left join public.providers pm on pm.id = m.provider_id
+             left join public.provider_notices n on n.id = o.notice_id
+             left join public.providers pn on pn.id = n.provider_id
+             join auth.users u on u.id = o.user_id
+             left join public.profiles pr on pr.id = o.user_id
+             left join public.bookings b on b.id = o.booking_id
+            where o.status = 'pending' and o.next_attempt_at <= now()
+            order by o.next_attempt_at, o.id
+            limit greatest(coalesce(p_limit, 50), 1)
+            for update of o skip locked loop
+    skip := case when not r.wants and public.email_optional(r.kind) then 'opt_out'
+                 when r.kind in ('new_booking','client_cancel') and not r.wants_bk then 'opt_out'
+                 when r.kind = 'new_booking' and (r.bstatus is distinct from 'confirmed' or r.starts_at <= now()) then 'stale'
+                 when r.kind = 'client_cancel' and (r.bstatus is distinct from 'cancelled_client' or r.starts_at <= now()) then 'stale'
+                 when r.email is null or r.email_confirmed_at is null then 'no_email'
+                 when r.expires_at <= now() then 'stale'
+                 when r.body is null or r.pname is null then 'stale'
+                 when r.kind in ('r24','r2','conf','reassign') and (r.bstatus is distinct from 'confirmed' or r.starts_at <= now()) then 'stale'
+                 -- F1 (D68 (6)): el turno ya cambió otra vez de integrante
+                 when r.kind = 'reassign' and r.bstaff::text is distinct from split_part(r.mref, '-', 2) then 'stale'
+                 when r.kind = 'account' and (r.pstatus = 'deleted' or (r.nkind = 'suspended') <> (r.pstatus = 'suspended')) then 'stale'
+                 -- Etapa 1: los de Mercado Pago; «Volvé a conectar» no se manda si ya volvió a conectar
+                 when r.kind in ('mp_linked','mp_reconnect') and r.pstatus = 'deleted' then 'stale'
+                 when r.kind = 'mp_reconnect' and public.mp_connection_ok(r.npid) then 'stale'
+            end;
+    if skip is not null then
+      update public.email_outbox set status = 'skipped', skip_reason = skip where email_outbox.id = r.id;
+      continue;
+    end if;
+    subj := case r.kind
+      when 'new_booking' then 'Nueva reserva: ' || public.booking_who(r.client_name) || ' · ' || public.push_when(r.starts_at, r.bpid)
+      when 'client_cancel' then 'Se canceló una reserva: ' || public.booking_who(r.client_name) || ' · ' || public.push_when(r.starts_at, r.bpid)
+      when 'mp_linked' then 'Se conectó otra cuenta de Mercado Pago a tu negocio'
+      when 'mp_reconnect' then case when r.nref like 'renovar-%' then 'Revisá la conexión de tu cuenta de Mercado Pago'
+                                    else 'Volvé a conectar tu cuenta de Mercado Pago' end
+      when 'account' then case r.nkind when 'suspended' then 'Tu cuenta de TuTiempo está suspendida' else 'Tu cuenta de TuTiempo está activa de nuevo' end
+      when 'conf' then 'Tu turno en ' || r.pname || ' quedó confirmado'
+      when 'reassign' then 'Cambió quién te atiende en ' || r.pname
+      when 'r24'  then 'Mañana tenés turno en ' || r.pname
+      when 'r2'   then 'Hoy a las ' || to_char(r.lt, 'HH24:MI') || ' tenés turno en ' || r.pname
+      when 'rev'  then '¿Qué tal tu turno en ' || r.pname || '?'
+      when 'bday' then '¡Feliz cumpleaños de parte de ' || r.pname || '!'
+      else case r.bstatus
+             when 'cancelled_provider' then r.pname || ' canceló tu turno'
+             when 'expired' then 'No pudimos confirmar tu turno en ' || r.pname
+             else 'Tu turno en ' || r.pname || ' quedó cancelado' end
+    end;
+    update public.email_outbox set next_attempt_at = now() + interval '15 minutes' where email_outbox.id = r.id;
+    id := r.id; to_email := r.email; subject := left(subj, 200); body := r.body; provider_name := r.pname; site_url := site;
+    optional := public.email_optional(r.kind) or r.kind in ('new_booking','client_cancel'); for_provider := r.to_provider;
+    return next;
+  end loop;
+end $$;
+
+-- ---------- Push (como en 20261206200000_mp_refuerzo_cuentas.sql, más 'reassign') ----------
+create or replace function public.push_due(p_limit int default 100)
+returns table (id bigint, endpoint text, p256dh text, auth text, title text, body text, url text, tag text, ttl int, urgency text)
+language plpgsql security definer set search_path = public as $$
+declare r record; skip text; hday text; t text; b text; u text; who text; svc text; pname text; lt timestamp;
+        b_status text; b_start timestamptz; b_pid bigint; b_svc text; b_client text; b_staff bigint;
+        o_start timestamptz; o_pid bigint; o_slug text; o_body text; a_kind text; a_status text;
+begin
+  for r in select o.id, o.kind, o.source, o.source_id, o.booking_id, o.expires_at, s.endpoint, s.p256dh, s.auth,
+                  coalesce(pr.push_notices, true) as wants, coalesce(pr.push_bookings, true) as wants_bookings,
+                  coalesce(pr.push_followers, true) as wants_followers
+             from public.push_outbox o
+             join public.push_subscriptions s on s.id = o.subscription_id
+             left join public.profiles pr on pr.id = o.user_id
+            where o.status = 'pending' and o.next_attempt_at <= now()
+            order by o.next_attempt_at, o.id
+            limit greatest(coalesce(p_limit, 100), 1)
+            for update of o skip locked loop
+    b_status := null; b_start := null; b_pid := null; b_svc := null; b_client := null; b_staff := null;
+    o_start := null; o_pid := null; o_slug := null; o_body := null; a_kind := null; a_status := null;
+    if r.booking_id is not null then
+      select bb.status, bb.starts_at, bb.provider_id, bb.service_name, bb.client_name, bb.staff_id
+        into b_status, b_start, b_pid, b_svc, b_client, b_staff
+        from public.bookings bb where bb.id = r.booking_id;
+    end if;
+    if r.kind = 'offer' then
+      select so.starts_at, so.provider_id, p.slug, m.body into o_start, o_pid, o_slug, o_body
+        from public.client_messages m
+        join public.slot_offers so on so.id = m.ref::bigint
+        join public.providers p on p.id = so.provider_id
+       where m.id = r.source_id and m.kind = 'offer';
+    end if;
+    if r.kind = 'account' then
+      select n.kind, p.status into a_kind, a_status
+        from public.provider_notices n join public.providers p on p.id = n.provider_id where n.id = r.source_id;
+    end if;
+    skip := case when (public.push_optional(r.kind) and not r.wants) or (public.push_booking_kind(r.kind) and not r.wants_bookings)
+                   or (r.kind = 'new_follower' and not r.wants_followers) then 'opt_out'
+                 when r.expires_at <= now() then 'stale'
+                 when r.kind in ('conf','r24','r2','new_booking','reassign') and (b_status is distinct from 'confirmed' or b_start <= now()) then 'stale'
+                 -- F1 (D68 (6)): el turno ya cambió otra vez de integrante
+                 when r.kind = 'reassign' and b_staff::text is distinct from
+                        (select split_part(m.ref, '-', 2) from public.client_messages m where m.id = r.source_id) then 'stale'
+                 when r.kind = 'client_cancel' and (b_start is null or b_start <= now()) then 'stale'
+                 -- 10/11 (20261110120000_avisos_seguidores.sql): dejó de seguir al profesional → lo que quedaba en la cola de ese profesional ya no le llega
+                 when r.kind in ('offer','news') and not exists (
+                        select 1 from public.client_messages m join public.follows f on f.provider_id = m.provider_id and f.user_id = m.user_id
+                         where m.id = r.source_id) then 'unfollowed'
+                 when r.kind = 'offer' and (o_start is null or o_start <= now()) then 'stale'
+                 -- 10/11 · feriados (D39): el de 7 días antes, si ya eligió; el de los turnos, si ya lo abrió; los dos, si el
+                 -- admin sacó el feriado
+                 when r.kind = 'holiday' and exists (select 1 from public.provider_notices n where n.id = r.source_id and (
+                        not exists (select 1 from public.holidays h where h.day::text = n.ref)
+                        or (n.kind = 'holiday' and exists (select 1 from public.provider_holidays d where d.provider_id = n.provider_id and d.day::text = n.ref))
+                        or (n.kind = 'holiday_bookings' and exists (select 1 from public.provider_holidays d where d.provider_id = n.provider_id and d.day::text = n.ref and d.open)))) then 'stale'
+                 -- 10/11 · cuenta: el aviso de suspendida solo mientras lo esté; el de activa, solo si no la volvieron a suspender
+                 when r.kind = 'account' and (a_kind is null or a_status = 'deleted' or (a_kind = 'suspended') <> (a_status = 'suspended')) then 'stale'
+            end;
+    if skip is not null then
+      update public.push_outbox set status = 'skipped', skip_reason = skip where push_outbox.id = r.id;
+      continue;
+    end if;
+    t := null; b := null; u := null;
+    if r.source = 'message' then
+      select p.name into pname from public.client_messages m join public.providers p on p.id = m.provider_id where m.id = r.source_id;
+      lt := b_start at time zone public.provider_tz(b_pid);
+      case r.kind
+        when 'conf' then t := 'Turno confirmado'; b := pname || ' · ' || public.push_when(b_start, b_pid);
+        -- F1 (D68 (6)): otro integrante lo atiende (el texto lo arma booking_reassign)
+        when 'reassign' then t := 'Cambió quién te atiende'; select m.body into b from public.client_messages m where m.id = r.source_id;
+        when 'r24'  then t := 'Mañana tenés turno'; b := pname || ' a las ' || to_char(lt, 'HH24:MI');
+        when 'r2'   then t := 'Hoy a las ' || to_char(lt, 'HH24:MI') || ' tenés turno'; b := pname || coalesce(' · ' || nullif(b_svc, ''), '');
+        when 'rev'  then t := '¿Qué tal tu turno?'; b := 'Contale a ' || pname || ' cómo te fue';
+        when 'bday' then t := '¡Feliz cumpleaños!'; b := 'De parte de ' || pname;
+        when 'offer' then t := 'Turno libre en ' || pname; b := o_body;
+        when 'news' then t := 'Novedad de ' || pname; select m.body into b from public.client_messages m where m.id = r.source_id;
+        -- 12/11: el mensaje que el profesional le escribe (Clientes → Mensajes), con su texto
+        when 'msg' then t := 'Mensaje de ' || pname; select m.body into b from public.client_messages m where m.id = r.source_id;
+        else t := case when b_status = 'expired' then 'No pudimos confirmar tu turno' else 'Se canceló tu turno' end;
+             b := pname || '. Abrí TuTiempo para ver el detalle.';
+      end case;
+      u := case when r.kind = 'news' then '/' || (select p.slug from public.client_messages m join public.providers p on p.id = m.provider_id where m.id = r.source_id)
+                when r.kind = 'offer' then '/' || o_slug || '?dia=' || to_char(o_start at time zone public.provider_tz(o_pid), 'YYYY-MM-DD')
+                when r.booking_id is not null and r.kind in ('conf','r24','r2','cancel','rev','reassign') then '/turno/' || r.booking_id
+                else '/mis-turnos' end;
+    elsif r.source = 'booking' then
+      -- del cliente, solo el nombre de pila (sin apellido ni teléfono)
+      who := left(coalesce(nullif(split_part(trim(b_client), ' ', 1), ''), 'Un cliente'), 30);
+      svc := coalesce(nullif(b_svc, ''), 'Turno');
+      t := case r.kind when 'new_booking' then 'Nueva reserva' else 'Se canceló una reserva' end;
+      b := who || ' · ' || svc || ' · ' || public.push_when(b_start, b_pid);
+      u := '/panel/agenda?dia=' || to_char(b_start at time zone public.provider_tz(b_pid), 'YYYY-MM-DD');
+    else
+      -- C06 (V8): un seguidor nuevo, con su nombre de pila (lo guarda el aviso; nada más). 4/11: a la pestaña Seguidores
+      if r.kind = 'test' then
+        -- 12/11: «Mandarme una de prueba» (Mi perfil → Notificaciones)
+        t := 'Prueba de TuTiempo'; b := 'Si ves esto, las notificaciones funcionan en este dispositivo.'; u := '/';
+      elsif r.kind = 'account' then
+        -- 10/11 · cuenta suspendida (D43): llega siempre (aviso del servicio), a la Agenda, donde está el aviso fijo
+        t := case a_kind when 'suspended' then 'Tu cuenta está suspendida' else 'Tu cuenta está activa de nuevo' end;
+        b := case a_kind when 'suspended' then 'No aparecés en TuTiempo ni recibís reservas nuevas. Abrí tu panel para ver cómo resolverlo.'
+                         else 'Ya aparecés en TuTiempo y podés recibir reservas nuevas.' end;
+        u := '/panel/agenda';
+      elsif r.kind = 'holiday' then
+        -- 10/11 · feriados (D39): «El lunes 24/11 es feriado y tu agenda está cerrada. ¿Vas a trabajar?», a Horarios
+        -- (Próximos feriados); «Tenés N turnos el …, que es feriado…», a la Agenda de ese día
+        select n.body, case when n.kind = 'holiday_bookings' then n.ref end into b, hday from public.provider_notices n where n.id = r.source_id;
+        if hday is not null then
+          t := 'Turnos en un feriado'; u := '/panel/agenda?dia=' || hday;
+        else
+          t := 'Feriado: tu agenda está cerrada'; u := '/panel/horarios';
+        end if;
+      elsif r.kind = 'new_follower' then
+        select n.body into b from public.provider_notices n where n.id = r.source_id;
+        t := 'Nuevo seguidor'; b := left(coalesce(b, 'Alguien empezó a seguirte'), 120); u := '/panel/clientes?ver=seguidores';
+      -- C41/C42 (V6): el aviso de TuTiempo para conectar Mercado Pago por primera vez ("Avisarle" en el admin)
+      elsif r.kind = 'mp_reconnect' and (select n.kind from public.provider_notices n where n.id = r.source_id) = 'mp_connect' then
+        t := 'Conectá Mercado Pago'; b := 'Sin Mercado Pago no podés cobrar señas ni recibir reservas online. Conectalo desde tu perfil.';
+        u := '/panel/perfil';
+      -- Etapa 1 · R-T2: no se pudo renovar la conexión (todavía cobra, vence pronto); si ya se arregló, no se manda
+      elsif r.kind = 'mp_reconnect' and (select n.ref from public.provider_notices n where n.id = r.source_id) like 'renovar-%' then
+        if public.mp_connection_ok((select n.provider_id from public.provider_notices n where n.id = r.source_id)) then
+          t := null;
+        else
+          t := 'Revisá tu conexión con Mercado Pago'; b := 'No pudimos renovarla. Volvé a conectarla desde tu perfil para no dejar de cobrar señas.';
+          u := '/panel/perfil';
+        end if;
+      -- Etapa 1 · R-S1: se conectó otra cuenta de Mercado Pago (mp_linked, push del tipo cobros)
+      elsif r.kind = 'cobros' and (select n.kind from public.provider_notices n where n.id = r.source_id) = 'mp_linked' then
+        t := 'Cambió tu cuenta de Mercado Pago'; b := 'Desde ahora las señas se cobran en la cuenta nueva. Si no fuiste vos, avisanos.';
+        u := '/panel/perfil';
+      elsif r.kind = 'mp_reconnect' and public.mp_connection_ok((select n.provider_id from public.provider_notices n where n.id = r.source_id)) then
+        -- ya volvió a conectar: el aviso de «Volvé a conectar» no se manda
+        t := null;
+      else
+        t := case r.kind when 'mp_reconnect' then 'Volvé a conectar Mercado Pago' else 'Novedad en tus cobros' end;
+        b := case r.kind when 'mp_reconnect' then 'Hoy no podés cobrar señas. Conectalo desde tu perfil.' else 'Abrí tu panel para ver el detalle.' end;
+        u := case r.kind when 'mp_reconnect' then '/panel/perfil' else '/panel/agenda' end;
+      end if;
+    end if;
+    if t is null or b is null then
+      update public.push_outbox set status = 'skipped', skip_reason = 'stale' where push_outbox.id = r.id;
+      continue;
+    end if;
+    update public.push_outbox set next_attempt_at = now() + interval '2 minutes' where push_outbox.id = r.id;
+    id := r.id; endpoint := r.endpoint; p256dh := r.p256dh; auth := r.auth; title := left(t, 80); body := left(b, 160); url := u;
+    -- los avisos de un mismo turno se reemplazan entre sí en la pantalla (el recordatorio pisa a la confirmación)
+    tag := case when r.booking_id is not null then 'turno-' || r.booking_id else r.kind || '-' || r.source_id end;
+    -- cuánto la guarda el servicio de push si el dispositivo está apagado: hasta que vence, y nunca después del turno
+    ttl := greatest(60, least(2419200, extract(epoch from (least(r.expires_at, case when r.kind in ('conf','r24','r2','new_booking','reassign') then b_start end) - now()))::int));
+    urgency := case when r.kind in ('conf','reassign','cancel','r2','new_booking','client_cancel','mp_reconnect','account') then 'high' else 'normal' end;
+    return next;
+  end loop;
+end $$;
+
+-- ---------- Reasignar ----------
+create or replace function public.booking_reassign(p_booking bigint, p_staff bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); b record; s record; tz text; ls timestamp; le timestamp; nm text; body text; pname text;
+        dias text[] := array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  select * into b from public.bookings where id = p_booking and provider_id = pid for update;
+  if b.id is null or b.source not in ('app','manual') then raise exception 'not_found'; end if;
+  if b.status <> 'confirmed' or b.starts_at <= now() then raise exception 'not_reassignable'; end if;
+  -- el integrante de destino, trabado como en bookings_staff_guard (no se da de baja en el medio)
+  select * into s from public.provider_staff where id = p_staff and provider_id = pid for share;
+  if s.id is null then raise exception 'bad_staff'; end if;
+  if s.id = b.staff_id then raise exception 'same_staff'; end if;
+  if not s.active then raise exception 'staff_unavailable'; end if;
+  if b.service_id is not null and not exists (select 1 from public.service_staff where service_id = b.service_id and staff_id = s.id) then
+    raise exception 'staff_no_service';
+  end if;
+  -- dentro de una franja suya ese día (D68 (5)); los bloqueos y sus turnos los frena la restricción
+  tz := public.provider_tz(pid); ls := b.starts_at at time zone tz; le := b.ends_at at time zone tz;
+  if le::date <> ls::date or not exists (
+       select 1 from public.staff_hours_of(s.id, extract(dow from ls)::int) h where ls::time >= h.opens and le::time <= h.closes) then
+    raise exception 'outside_hours';
+  end if;
+  begin
+    update public.bookings set staff_id = s.id where id = b.id;
+  exception when exclusion_violation then raise exception 'slot_taken';
+  end;
+  insert into public.booking_staff_log (booking_id, from_staff, to_staff, by_user) values (b.id, b.staff_id, s.id, auth.uid());
+  -- aviso al cliente de la app (D68 (6)), con el nombre como lo cargó el negocio (D68 (15))
+  if b.source = 'app' and b.client_id is not null then
+    nm := btrim(s.name);
+    select name into pname from public.providers where id = pid;
+    body := 'Tu turno del ' || dias[extract(dow from ls)::int + 1] || ' ' || extract(day from ls)::int || '/' || extract(month from ls)::int ||
+            ' a las ' || to_char(ls, 'HH24:MI') || ' en ' || pname || ' ahora es con ' || nm || '. El horario no cambia.';
+    insert into public.client_messages (provider_id, user_id, body, kind, ref)
+    values (pid, b.client_id, left(body, 600), 'reassign',
+            b.id || '-' || s.id || '-' || floor(extract(epoch from clock_timestamp()) * 1000)::bigint)
+    on conflict do nothing;
+  end if;
+  return jsonb_build_object('id', b.id, 'staff_id', s.id, 'notified', b.source = 'app' and b.client_id is not null);
+end $$;
+
+-- ---------- Permisos ----------
+revoke all on function public.booking_reassign(bigint, bigint) from public, anon;
+grant execute on function public.booking_reassign(bigint, bigint) to authenticated;
+revoke all on function public.message_booking_id(text, text) from public, anon, authenticated;
+revoke execute on function public.emails_due(int), public.push_due(int) from public, anon, authenticated;
+grant execute on function public.emails_due(int), public.push_due(int) to service_role;
+
+-- ===================== 20261207190000_empleados_vacaciones.sql =====================
+-- F1 · Empleados (D68), parte 2c-2: vacaciones y ofertas por integrante.
+--   · block_days(..., p_staff): sin integrante, como hoy (todo el local), con el día que va del primer al último horario
+--     del negocio o de cualquier integrante con horario propio. Con integrante (D68 (4)): si tiene turnos confirmados en
+--     esos días no bloquea nada ('staff_has_bookings', la lista en DETAIL: primero reasignar o cancelar); si no, vencen
+--     sus reservas en pago y su día queda cerrado (🏖️ en su carril, sin pisar los bloqueos del local). Nunca cancela.
+--   · offer_slot(..., p_staff): una oferta es siempre de un integrante (D68 (13)); sin elegir, el único activo. El hueco
+--     se mira en su carril y no se repite por integrante; con más de uno, el mensaje dice con quién.
+--   · my_messages: la oferta trae el integrante (para elegirlo al reservar).
+--   · holiday_notices: las vacaciones de un integrante no apagan el aviso de feriado del negocio.
+
+-- ---------- Vacaciones (como en 20261001000004_functions.sql, más el integrante) ----------
+drop function if exists public.block_days(date, date, text);
+create or replace function public.block_days(p_from date, p_to date, p_reason text default 'Vacaciones', p_staff bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); tz text; d date; o time; c time; r record; why text; lst jsonb := '[]'; nb int := 0; today date;
+        pieces tstzmultirange; piece tstzrange;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  tz := public.provider_tz(pid); today := (now() at time zone tz)::date;
+  if p_from is null or p_to is null or p_to < p_from then raise exception 'bad_range'; end if;
+  if p_from < today then raise exception 'past_days'; end if;
+  if p_to - p_from > 92 then raise exception 'range_too_long'; end if;
+  if p_staff is not null then
+    if not exists (select 1 from public.provider_staff where id = p_staff and provider_id = pid) then raise exception 'bad_staff'; end if;
+    perform 1 from public.provider_staff where id = p_staff for update;   -- nadie le reserva en el medio
+    -- D68 (4): con turnos confirmados en esos días, primero reasignarlos o cancelarlos
+    select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                                 'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+      into lst
+      from public.bookings b
+     where b.provider_id = pid and b.staff_id = p_staff and b.source in ('app','manual') and b.status = 'confirmed'
+       and b.starts_at >= p_from::timestamp at time zone tz and b.starts_at < (p_to + 1)::timestamp at time zone tz;
+    if jsonb_array_length(lst) > 0 then raise exception 'staff_has_bookings' using detail = lst::text; end if;
+  end if;
+  why := '🏖️ ' || left(coalesce(nullif(btrim(regexp_replace(coalesce(p_reason, ''), '[[:cntrl:]<>]', '', 'g')), ''), 'Día libre'), 40);
+  for d in select g::date from generate_series(p_from, p_to, interval '1 day') g loop
+    if p_staff is null then
+      select min(x.opens), max(x.closes) into o, c from (
+        select opens, closes from public.provider_hours where provider_id = pid and dow = extract(dow from d)::int
+        union all
+        select h.opens, h.closes from public.provider_staff s cross join lateral public.staff_hours_of(s.id, extract(dow from d)::int) h
+         where s.provider_id = pid and s.active and s.own_hours) x;
+    else
+      select min(opens), max(closes) into o, c from public.staff_hours_of(p_staff, extract(dow from d)::int);
+    end if;
+    if o is null then continue; end if;                                   -- ese día no atiende
+    -- ya cerrado ese día: por el local, o (las del integrante) por él
+    if exists (select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+               and (staff_id is null or staff_id = p_staff)
+               and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then continue; end if;
+    if p_staff is not null then
+      -- F1 (D68 (4)): las de un integrante no cancelan nada (ya se verificó que no tiene confirmados); sus reservas en
+      -- pago vencen y el bloqueo cubre su horario sin pisar los bloqueos del local ni lo que ya atendió hoy
+      update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+       where provider_id = pid and staff_id = p_staff and status = 'hold'
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      delete from public.bookings where provider_id = pid and source = 'block' and staff_id = p_staff
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+             - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+        into pieces
+        from public.bookings b
+       where b.provider_id = pid and (b.staff_id is null or b.staff_id = p_staff) and b.status in ('hold','confirmed','done')
+         and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+      for piece in select unnest(pieces) loop
+        insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+        values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0, p_staff);
+      end loop;
+      nb := nb + 1;
+      continue;
+    end if;
+    for r in select b.id, b.client_id, b.client_name, b.service_name, b.starts_at, b.source, b.status, b.paid_mp + b.paid_wallet as paid,
+                    coalesce(nullif(b.client_phone, ''), (select nullif(pc.phone, '') from public.provider_clients pc where pc.provider_id = pid and pc.user_id = b.client_id limit 1),
+                             (select nullif(pf.phone, '') from public.profiles pf where pf.id = b.client_id)) as tel
+             from public.bookings b
+             where b.provider_id = pid and b.source in ('app','manual') and b.status in ('confirmed','hold')
+               and b.starts_at >= d::timestamp at time zone tz and b.starts_at < (d + 1)::timestamp at time zone tz
+             order by b.starts_at loop
+      if r.status = 'hold' then
+        update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second' where id = r.id;   -- no estaba pagado
+        continue;
+      end if;
+      -- sin devolución automática: el prestador se encarga (devuelve la seña o reprograma)
+      update public.bookings set status = 'cancelled_provider', refund_pending = 0, hold_expires_at = null,
+             settle_by_provider = (r.source = 'app' and r.paid > 0) where id = r.id;
+      perform public.stamp_refund(r.id);
+      if r.source = 'app' then perform public.notify_booking(r.id, 'cancel'); end if;
+      lst := lst || jsonb_build_object('id', r.id, 'name', r.client_name, 'service', r.service_name, 'day', to_char(d, 'YYYY-MM-DD'),
+                                       'time', to_char(r.starts_at at time zone tz, 'HH24:MI'), 'app', r.client_id is not null, 'tel', r.tel, 'paid', r.paid);
+    end loop;
+    delete from public.bookings where provider_id = pid and source = 'block'
+       and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price)
+    values (pid, 'Día bloqueado', why, 'block', 'confirmed', (d + o) at time zone tz, (d + c) at time zone tz, 0);
+    nb := nb + 1;
+  end loop;
+  return jsonb_build_object('blocked', nb, 'cancelled', lst);
+end $$;
+revoke all on function public.block_days(date, date, text, bigint) from public, anon;
+grant execute on function public.block_days(date, date, text, bigint) to authenticated;
+
+-- ---------- Ofertas (como en 20261107170000_mensajes_seguridad.sql, más el integrante) ----------
+-- no se repite por integrante (índices nuevos; los de antes se van)
+create unique index if not exists slot_offers_once_staff on public.slot_offers (provider_id, coalesce(staff_id, 0), starts_at) where target_user is null;
+create unique index if not exists slot_offers_once_user_staff on public.slot_offers (provider_id, coalesce(staff_id, 0), starts_at, target_user) where target_user is not null;
+drop index if exists public.slot_offers_once;
+drop index if exists public.slot_offers_once_user;
+drop function if exists public.offer_slot(timestamptz, timestamptz, uuid);
+create or replace function public.offer_slot(p_starts timestamptz, p_ends timestamptz, p_user uuid default null, p_staff bigint default null)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); tz text; oid bigint; n int := 0; today int; cap int; msg text; lt timestamp; le timestamp;
+        st bigint := p_staff; cnt int; who text;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  if not public.provider_is_active(pid) then raise exception 'not_active'; end if;
+  if p_starts is null or p_ends is null or p_ends <= p_starts or p_ends - p_starts > interval '14 hours'
+     or p_starts > now() + interval '120 days' then
+    raise exception 'bad_offer';
+  end if;
+  if p_starts <= now() then raise exception 'offer_past'; end if;
+  -- F1 (D68 (13)): una oferta es siempre de un integrante; sin elegir, el único activo
+  if st is null then
+    select count(*), min(id) into cnt, st from public.provider_staff where provider_id = pid and active;
+    if cnt <> 1 then raise exception 'staff_required'; end if;
+  end if;
+  if not exists (select 1 from public.provider_staff where id = st and provider_id = pid and active) then raise exception 'bad_staff'; end if;
+  -- el hueco tiene que seguir libre en su carril (ni turnos, ni reservas en pago, ni bloqueos suyos o del local)
+  if exists (select 1 from public.bookings b where b.provider_id = pid and b.status in ('hold','confirmed','done')
+               and (b.staff_id = st or b.staff_id is null)
+               and b.during && tstzrange(p_starts, p_ends, '[)')) then
+    raise exception 'offer_taken';
+  end if;
+  tz := coalesce(public.provider_tz(pid), 'America/Argentina/Buenos_Aires');
+  -- de a una por prestador, para que los límites no se pasen con dos toques seguidos
+  perform pg_advisory_xact_lock(hashtext('tt-offer'), pid::int);
+  if p_user is null then
+    if exists (select 1 from public.slot_offers where provider_id = pid and starts_at = p_starts and target_user is null
+                 and coalesce(staff_id, 0) = st) then
+      raise exception 'offer_repeated';
+    end if;
+  else
+    if not exists (select 1 from public.follows where provider_id = pid and user_id = p_user) then
+      raise exception 'not_follower';
+    end if;
+    if exists (select 1 from public.slot_offers where provider_id = pid and starts_at = p_starts and target_user = p_user
+                 and coalesce(staff_id, 0) = st) then
+      raise exception 'offer_repeated';
+    end if;
+  end if;
+  select count(*) into today from public.slot_offers
+   where provider_id = pid and (target_user is null) = (p_user is null)
+     and (created_at at time zone tz)::date = (now() at time zone tz)::date;
+  -- a todos: las ofertas y las novedades ("Avisar a tus seguidores") comparten el tope de 5 por día
+  if p_user is null then
+    today := today + public.follower_posts_today(pid, tz);
+  end if;
+  cap := case when p_user is null then 5 else 10 end;
+  if today >= cap then raise exception 'offer_limit'; end if;
+
+  insert into public.slot_offers (provider_id, starts_at, ends_at, target_user, staff_id) values (pid, p_starts, p_ends, p_user, st)
+  returning id into oid;
+  lt := p_starts at time zone tz;
+  le := p_ends at time zone tz;
+  msg := 'Tengo un turno libre el ' || (array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'])[extract(dow from lt)::int + 1]
+         || ' ' || to_char(lt, 'DD/MM') || ' de ' || to_char(lt, 'HH24:MI') || ' a ' || to_char(le, 'HH24:MI') || '. ¿Lo querés?';
+  -- con más de un integrante, con quién (el nombre como lo cargó el negocio, D68 (15))
+  if (select count(*) from public.provider_staff where provider_id = pid and active) > 1 then
+    select nullif(btrim(name), '') into who from public.provider_staff where id = st;
+    if who is not null then msg := replace(msg, '. ¿Lo querés?', ' con ' || who || '. ¿Lo querés?'); end if;
+  end if;
+  insert into public.client_messages (provider_id, user_id, kind, ref, body)
+  select pid, f.user_id, 'offer', oid::text, msg
+    from public.follows f
+   where f.provider_id = pid and (p_user is null or f.user_id = p_user)
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  update public.slot_offers set recipients = n where id = oid;
+  return jsonb_build_object('id', oid, 'sent', n);
+end $$;
+revoke all on function public.offer_slot(timestamptz, timestamptz, uuid, bigint) from public, anon;
+grant execute on function public.offer_slot(timestamptz, timestamptz, uuid, bigint) to authenticated;
+
+-- ---------- Bandeja del cliente (como en 20261104190000_seguidores.sql, más el integrante de la oferta) ----------
+create or replace function public.my_messages() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x order by x.created_at desc), '[]') from (
+    select m.id, m.provider_id, p.name as provider_name, p.photo_path, p.hue, m.body, m.created_at,
+           m.read_at is not null as read, m.kind, m.ref, p.slug,
+           case when m.kind = 'offer' then (select jsonb_build_object('starts', so.starts_at, 'ends', so.ends_at,
+                                                    'staff_id', s.id, 'staff_name', nullif(btrim(s.name), ''))
+                                              from public.slot_offers so left join public.provider_staff s on s.id = so.staff_id and s.active
+                                             where so.id = m.ref::bigint) end as slot
+    from public.client_messages m join public.providers p on p.id = m.provider_id
+    where m.user_id = auth.uid() and m.dismissed_at is null
+    order by m.created_at desc limit 50) x
+$$;
+
+-- ---------- Aviso de feriado (como en 20261110240000_feriados_cerrados.sql): solo lo apaga un cierre del local ----------
+create or replace function public.holiday_notices() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int := 0;
+begin
+  insert into public.provider_notices (provider_id, kind, ref, body)
+  select x.pid, 'holiday', x.day::text,
+         'El ' || public.holiday_label(x.day) || ' es feriado y tu agenda está cerrada. ¿Vas a trabajar?'
+         || case when x.n = 1 then ' Tenés 1 turno ese día: se mantiene.'
+                 when x.n > 1 then ' Tenés ' || x.n || ' turnos ese día: se mantienen.' else '' end
+    from (select p.id as pid, h.day, public.holiday_bookings(p.id, h.day) as n,
+                 coalesce(public.provider_tz(p.id), 'America/Argentina/Buenos_Aires') as tz
+            from public.holidays h
+            join public.holiday_years hy on hy.year = extract(year from h.day)::int and hy.confirmed_at is not null
+            join public.providers p on p.status = 'active') x
+   where x.day >= (now() at time zone x.tz)::date and x.day <= (now() at time zone x.tz)::date + 7
+     and exists (select 1 from public.provider_hours ph where ph.provider_id = x.pid and ph.dow = extract(dow from x.day)::int)
+     and not exists (select 1 from public.provider_holidays d where d.provider_id = x.pid and d.day = x.day)
+     and not exists (select 1 from public.bookings b where b.provider_id = x.pid and b.source = 'block' and b.staff_id is null and coalesce(b.service_name, '') like '🏖️%'
+                       and b.starts_at >= x.day::timestamp at time zone x.tz and b.starts_at < (x.day + 1)::timestamp at time zone x.tz)
+  on conflict (provider_id, kind, ref) do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- ===================== 20261207200000_empleados_reserva.sql =====================
+-- F1 · Empleados (D50, D55, D56, D68), parte 3: reservar con un integrante.
+--   · book_slot_core (misma firma, R0) ya acepta p_staff: uno elegido (activo y que haga el servicio) o, sin elegir,
+--     «Cualquiera»: staff_candidates en el orden de D55/D56 (la principal si hace el servicio y está libre; si no, quien
+--     tenga menos minutos ocupados ese día y, si empatan, quien se sumó antes). Si el elegido se ocupa en ese instante,
+--     el siguiente. Una serie va toda con el mismo integrante (D68 (11)).
+--   · charge_account_for: la ÚNICA función que decide qué cuenta de Mercado Pago cobra cada turno (D50). En F1 devuelve
+--     null (= la principal, como hoy): las cuentas de los integrantes (D49, D57) la cambian a ella sola.
+--   · book_slot suma p_staff (default null): la app vieja sigue andando igual (con un integrante, el mismo de siempre).
+
+-- ---------- Quién puede atender, en orden (D55, D56) ----------
+create or replace function public.staff_candidates(pid bigint, p_service bigint, local_start timestamp, dur int) returns bigint[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(x.id order by x.is_default desc, x.mins, x.created_at, x.id), '{}')
+    from (select s.id, s.is_default, s.created_at,
+                 (select coalesce(sum(extract(epoch from b.ends_at - b.starts_at) / 60), 0) from public.bookings b
+                   where b.provider_id = pid and b.staff_id = s.id and b.source in ('app','manual')
+                     and (b.status in ('confirmed','done') or (b.status = 'hold' and b.hold_expires_at > now()))
+                     and b.starts_at >= local_start::date::timestamp at time zone public.provider_tz(pid)
+                     and b.starts_at < (local_start::date + 1)::timestamp at time zone public.provider_tz(pid)) as mins
+            from public.provider_staff s
+            join public.service_staff ss on ss.staff_id = s.id and ss.service_id = p_service
+           where s.provider_id = pid and s.active and public.staff_slot_fits(pid, s.id, local_start, dur)) x
+$$;
+
+-- ---------- Qué cuenta cobra (D50): en F1, la principal (null) ----------
+create or replace function public.charge_account_for(p_provider bigint, p_service bigint, p_pick boolean, p_staff bigint,
+                                                     p_starts timestamptz, p_ends timestamptz, p_ignore bigint) returns bigint
+language sql stable security definer set search_path = public as $$
+  select null::bigint
+$$;
+
+-- ---------- El núcleo (como en 20261207120000_nucleo_reserva.sql, más el integrante) ----------
+create or replace function public.book_slot_core(p_uid uuid, p_guest bigint, p_name text, p_phone text, p_need_charge boolean,
+                                                 p_service bigint, p_start timestamptz, p_repeat_weeks int, p_extra int,
+                                                 p_pay text, p_addons bigint[], p_intake jsonb, p_staff bigint)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := p_uid; s record; p record; st record; tz text; nm text := p_name;
+  i int; t timestamptz; lt timestamp; disc smallint; v_price int; dep int; v_fee int; v_mp int; v_full boolean;
+  v_cpct numeric := public.deposit_commission(); v_mpct numeric; parts int[];
+  ids bigint[] := '{}'; deps int[] := '{}'; total int := 0; bal int; w int := 0; left_w int; pay int;
+  sid uuid := case when coalesce(p_extra,0) > 0 then gen_random_uuid() end; bid bigint; skipped int := 0;
+  ad_ids bigint[] := array(select distinct x from unnest(coalesce(p_addons,'{}')) x where x is not null);
+  ad_price int := 0; ad_min int := 0; ad_json jsonb := '[]'; ad_n int := 0; dur int; v_intake jsonb := '{}';
+  v_cash boolean := coalesce(p_pay,'mp') = 'cash'; v_reward boolean := coalesce(p_pay,'mp') = 'reward'; v_have int;
+  v_staff bigint; cands bigint[]; v_cand bigint; v_acc bigint; v_ok boolean;
+begin
+  -- R0: invitados (F3) completan el núcleo con esta misma firma; hasta entonces, nulos. F1: p_staff (null = «Cualquiera»)
+  if p_guest is not null or p_phone is not null or coalesce(p_need_charge, false) then
+    raise exception 'not_supported';
+  end if;
+  if uid is null then raise exception 'login_required' using errcode = '28000'; end if;
+  if coalesce(p_pay,'mp') not in ('mp','cash','reward') then raise exception 'bad_pay'; end if;
+  if coalesce(p_repeat_weeks,0) not in (0,1,2,3,4,6) or coalesce(p_extra,0) not between 0 and 3
+     or (coalesce(p_extra,0) > 0 and coalesce(p_repeat_weeks,0) = 0) then raise exception 'bad_repeat'; end if;
+  if cardinality(ad_ids) > 10 then raise exception 'bad_addon'; end if;
+  select * into s from public.services where id = p_service and active;
+  if s is null then raise exception 'service_not_found'; end if;
+  select * into p from public.providers where id = s.provider_id and status = 'active';
+  if p is null then raise exception 'provider_not_available'; end if;
+  select * into st from public.provider_settings where provider_id = p.id;
+  if st is null or not st.online then raise exception 'online_booking_off'; end if;
+  -- F1 (D50): con quién. Uno elegido: de este negocio, activo y que haga el servicio
+  if p_staff is not null then
+    select s2.id into v_staff from public.provider_staff s2 where s2.id = p_staff and s2.provider_id = p.id;
+    if v_staff is null then raise exception 'bad_staff'; end if;
+    if not exists (select 1 from public.provider_staff where id = v_staff and active)
+       or not exists (select 1 from public.service_staff where service_id = s.id and staff_id = v_staff) then
+      raise exception 'staff_unavailable';
+    end if;
+  end if;
+  -- anti-abuso: nadie puede "acaparar" horarios con reservas sin pagar
+  if (select count(*) from public.bookings where client_id = uid and status = 'hold' and hold_expires_at > now()) >= 5 then
+    raise exception 'too_many_holds';
+  end if;
+  if (select count(*) from public.bookings where client_id = uid and source = 'app' and status in ('hold','expired') and created_at > now() - interval '24 hours') >= 20 then
+    raise exception 'too_many_attempts';
+  end if;
+  -- adicionales: solo los de ESTE servicio; precio y minutos salen de la base
+  if cardinality(ad_ids) > 0 then
+    select count(*), coalesce(sum(price),0), coalesce(sum(duration_min),0),
+           coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'price', price, 'min', duration_min) order by sort, id), '[]')
+      into ad_n, ad_price, ad_min, ad_json
+      from public.service_addons where id = any(ad_ids) and service_id = s.id and active;
+    if ad_n <> cardinality(ad_ids) then raise exception 'bad_addon'; end if;
+  end if;
+  dur := s.duration_min + ad_min;
+  if dur > 480 then raise exception 'bad_addon'; end if;
+  -- preguntas previas: solo texto corto, claves simples, máximo 12
+  if jsonb_typeof(coalesce(p_intake,'{}')) = 'object' then
+    select coalesce(jsonb_object_agg(k, v), '{}') into v_intake from (
+      select key as k, left(regexp_replace(value #>> '{}', '[[:cntrl:]]', ' ', 'g'), 200) as v
+      from jsonb_each(p_intake)
+      where key ~ '^[a-z_]{1,20}$' and jsonb_typeof(value) in ('string','number','boolean')
+      limit 12) x;
+  end if;
+  tz := public.provider_tz(p.id);
+  -- D30: % de Mercado Pago del plazo de acreditación que eligió el prestador (0 hasta que el admin lo cargue)
+  v_mpct := public.mp_term_pct(st.payout_term);
+  perform public.expire_holds(p.id);
+  v_full := false;   -- el que faltó perdió su seña: no se le cobra el total en las próximas reservas
+  -- premio de la tarjeta de sellos: ese mismo servicio gratis, con SU tarjeta llena, sin repetir
+  if v_reward then
+    if coalesce(p_extra,0) > 0 or cardinality(ad_ids) > 0 then raise exception 'bad_repeat'; end if;
+    if not st.stamps_on or s.stamp_goal is null then raise exception 'reward_not_available'; end if;
+    select stamps into v_have from public.loyalty_cards where provider_id = p.id and user_id = uid and service_id = s.id for update;
+    if coalesce(v_have,0) < s.stamp_goal then raise exception 'not_enough_stamps'; end if;
+  end if;
+  -- la seña se paga SIEMPRE con Mercado Pago; 'cash' = el resto en efectivo en el local (si el prestador lo acepta y el cliente no tiene faltas)
+  if v_cash then
+    if not st.cash_ok or v_full then raise exception 'cash_not_allowed'; end if;
+  end if;
+
+  for i in 0 .. coalesce(p_extra,0) loop
+    t := p_start + make_interval(days => 7 * coalesce(p_repeat_weeks,0) * i);
+    lt := t at time zone tz;
+    -- F1: quiénes pueden. Uno elegido, o (D68 (11)) los demás turnos de una serie: siempre el mismo integrante.
+    -- «Cualquiera» (D55, D56): staff_candidates, en orden
+    cands := case when v_staff is not null then array[v_staff] else public.staff_candidates(p.id, s.id, lt, dur) end;
+    if cardinality(cands) = 0 or (v_staff is not null and not public.staff_slot_fits(p.id, v_staff, lt, dur))
+       or (i = 0 and (t < now() + make_interval(mins => st.notice_min)
+                      or lt::date > (now() at time zone tz)::date + st.ahead_days - 1))
+       -- D15: una serie puede pasar los 31 días del turnero, pero ningún turno a más de 90 días desde hoy
+       or (i > 0 and lt::date > (now() at time zone tz)::date + 90) then
+      if i = 0 then raise exception 'slot_not_available'; end if;
+      skipped := skipped + 1; continue;
+    end if;
+    disc := public.happy_disc(p.id, lt);
+    v_price := case when v_reward then 0 else round((s.price + ad_price) * (100 - disc) / 100.0) end;
+    dep := case when v_reward then 0 when st.pay_mode = 'full' or v_full then v_price else round(v_price * st.deposit_pct / 100.0) end;
+    -- D34: comisión de TuTiempo = % del PRECIO FINAL del turno (con happy hour y adicionales), cobrada al reservar junto
+    -- con la seña; el costo de Mercado Pago no cambia: total = (seña + comisión) / (1 − % MP), redondeado para arriba.
+    parts := public.charge_parts(dep, v_price, v_cpct, v_mpct);
+    v_fee := parts[1]; v_mp := parts[2];
+    -- el primero libre de la lista; si otro lo toma en ese instante, el siguiente (D55)
+    v_ok := false;
+    foreach v_cand in array cands loop
+      v_acc := public.charge_account_for(p.id, s.id, p_staff is null, v_cand, t, t + make_interval(mins => dur), null);
+      begin
+        insert into public.bookings (provider_id, service_id, client_id, client_name, service_name, source, status,
+                                     starts_at, ends_at, buffer_min, price, discount_pct, deposit, client_fee, mp_fee, mp_fee_pct, series_id, hold_expires_at, addons, intake, pay_method,
+                                     staff_id, charge_account_id)
+        values (p.id, s.id, uid, nm, s.name, 'app', 'hold', t, t + make_interval(mins => dur), st.buffer_min,
+                v_price, disc, dep, v_fee, v_mp, case when v_mp > 0 then v_mpct else 0 end, sid, now() + interval '10 minutes', ad_json, v_intake, case when v_cash then 'cash' when v_reward then 'reward' else 'mp' end,
+                v_cand, v_acc)
+        returning id into bid;
+        v_ok := true; v_staff := v_cand;   -- D68 (11): la serie sigue con este
+        exit;
+      exception when exclusion_violation then
+        null;
+      end;
+    end loop;
+    if not v_ok then
+      if i = 0 then raise exception 'slot_taken'; end if;
+      skipped := skipped + 1; continue;
+    end if;
+    ids := ids || bid; deps := deps || dep; total := total + dep + v_fee + v_mp;
+  end loop;
+
+  -- Bloque 1 (H23): si hay que pagar con Mercado Pago, el prestador tiene que poder cobrar hoy
+  if total - w > 0 and not public.provider_can_charge(p.id) then raise exception 'provider_mp_not_connected'; end if;
+  -- sin saldo TuTiempo: se paga con Mercado Pago o en efectivo en el local
+  if v_reward then perform public.stamp_add(p.id, uid, s.id, -s.stamp_goal, 'redeem', ids[1]); end if;
+  if total - w = 0 then
+    update public.bookings set status = 'confirmed', hold_expires_at = null where id = any(ids);
+    perform public.link_client(p.id, uid, nm);
+    perform public.notify_booking(ids[1], 'conf');
+    return jsonb_build_object('status','confirmed','booking_ids', to_jsonb(ids), 'amount_due', 0, 'pay', case when v_cash then 'cash' when v_reward then 'reward' else 'mp' end,
+                              'wallet_used', w, 'skipped', skipped, 'series_id', sid, 'price', v_price, 'duration', dur,
+                              'staff_id', v_staff, 'staff_name', (select btrim(name) from public.provider_staff where id = v_staff));
+  end if;
+  return jsonb_build_object('status','pending_payment','booking_ids', to_jsonb(ids), 'amount_due', total - w,
+                            'wallet_used', w, 'skipped', skipped, 'series_id', sid, 'price', v_price, 'duration', dur,
+                            'hold_expires_at', now() + interval '10 minutes',
+                            'staff_id', v_staff, 'staff_name', (select btrim(name) from public.provider_staff where id = v_staff));
+end $$;
+revoke all on function public.book_slot_core(uuid, bigint, text, text, boolean, bigint, timestamptz, int, int, text, bigint[], jsonb, bigint)
+  from public, anon, authenticated, service_role;
+revoke all on function public.staff_candidates(bigint, bigint, timestamp, int),
+  public.charge_account_for(bigint, bigint, boolean, bigint, timestamptz, timestamptz, bigint) from public, anon, authenticated, service_role;
+
+-- ---------- book_slot con p_staff ----------
+drop function if exists public.book_slot(bigint, timestamptz, int, int, text, bigint[], jsonb);
+create or replace function public.book_slot(p_service bigint, p_start timestamptz, p_repeat_weeks int default 0,
+                                            p_extra int default 0, p_pay text default 'mp',
+                                            p_addons bigint[] default '{}', p_intake jsonb default '{}',
+                                            p_staff bigint default null)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); nm text;
+begin
+  if uid is null then raise exception 'login_required' using errcode = '28000'; end if;
+  select coalesce(nullif(full_name,''),'Cliente') into nm from public.profiles where id = uid;
+  return public.book_slot_core(uid, null, nm, null, false, p_service, p_start, p_repeat_weeks, p_extra, p_pay,
+                               p_addons, p_intake, p_staff);
+end $$;
+revoke all on function public.book_slot(bigint, timestamptz, int, int, text, bigint[], jsonb, bigint) from public, anon;
+grant execute on function public.book_slot(bigint, timestamptz, int, int, text, bigint[], jsonb, bigint) to authenticated;
+
+-- ===================== 20261207210000_vacaciones_dormidas.sql =====================
+-- F1 · Empleados (D68 (4)): cerrar todo el local un día no borra las vacaciones de un integrante (pedido de Bruno, 7/12).
+--   · block_days sin integrante: las vacaciones del integrante de ese día quedan dormidas (status 'expired': fuera de
+--     bookings_no_overlap_lane, de la Agenda y del turnero) en vez de borrarse.
+--   · block_days con integrante en un día que el local ya cerró: sus vacaciones se guardan dormidas.
+--   · bookings_block_reopen: al reabrir el local ese día (se borra su 🏖️, a mano o por «Voy a trabajar este día»), las
+--     vacaciones dormidas del integrante vuelven a valer.
+
+-- ---------- Vacaciones (como en 20261207190000_empleados_vacaciones.sql, más las dormidas) ----------
+create or replace function public.block_days(p_from date, p_to date, p_reason text default 'Vacaciones', p_staff bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare pid bigint := public.my_provider(); tz text; d date; o time; c time; r record; why text; lst jsonb := '[]'; nb int := 0; today date;
+        pieces tstzmultirange; piece tstzrange;
+begin
+  if pid is null then raise exception 'not_provider'; end if;
+  tz := public.provider_tz(pid); today := (now() at time zone tz)::date;
+  if p_from is null or p_to is null or p_to < p_from then raise exception 'bad_range'; end if;
+  if p_from < today then raise exception 'past_days'; end if;
+  if p_to - p_from > 92 then raise exception 'range_too_long'; end if;
+  if p_staff is not null then
+    if not exists (select 1 from public.provider_staff where id = p_staff and provider_id = pid) then raise exception 'bad_staff'; end if;
+    perform 1 from public.provider_staff where id = p_staff for update;   -- nadie le reserva en el medio
+    -- D68 (4): con turnos confirmados en esos días, primero reasignarlos o cancelarlos
+    select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'starts_at', b.starts_at, 'service', b.service_name,
+                                                 'client', b.client_name, 'app', b.source = 'app') order by b.starts_at), '[]')
+      into lst
+      from public.bookings b
+     where b.provider_id = pid and b.staff_id = p_staff and b.source in ('app','manual') and b.status = 'confirmed'
+       and b.starts_at >= p_from::timestamp at time zone tz and b.starts_at < (p_to + 1)::timestamp at time zone tz;
+    if jsonb_array_length(lst) > 0 then raise exception 'staff_has_bookings' using detail = lst::text; end if;
+  end if;
+  why := '🏖️ ' || left(coalesce(nullif(btrim(regexp_replace(coalesce(p_reason, ''), '[[:cntrl:]<>]', '', 'g')), ''), 'Día libre'), 40);
+  for d in select g::date from generate_series(p_from, p_to, interval '1 day') g loop
+    if p_staff is null then
+      select min(x.opens), max(x.closes) into o, c from (
+        select opens, closes from public.provider_hours where provider_id = pid and dow = extract(dow from d)::int
+        union all
+        select h.opens, h.closes from public.provider_staff s cross join lateral public.staff_hours_of(s.id, extract(dow from d)::int) h
+         where s.provider_id = pid and s.active and s.own_hours) x;
+    else
+      select min(opens), max(closes) into o, c from public.staff_hours_of(p_staff, extract(dow from d)::int);
+    end if;
+    if o is null then continue; end if;                                   -- ese día no atiende
+    -- ya cerrado ese día: por el local, o (las del integrante) por él
+    if exists (select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+               and staff_id is not distinct from p_staff
+               and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then continue; end if;
+    if p_staff is not null and exists (
+         select 1 from public.bookings where provider_id = pid and source = 'block' and coalesce(service_name, '') like '🏖️%'
+            and staff_id is null and status = 'confirmed' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then
+      -- el local ya está cerrado ese día: sus vacaciones quedan guardadas (dormidas, 'expired') y valen si el local reabre
+      insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+      values (pid, 'Día bloqueado', why, 'block', 'expired', (d + o) at time zone tz, (d + c) at time zone tz, 0, p_staff);
+      nb := nb + 1;
+      continue;
+    end if;
+    if p_staff is not null then
+      -- F1 (D68 (4)): las de un integrante no cancelan nada (ya se verificó que no tiene confirmados); sus reservas en
+      -- pago vencen y el bloqueo cubre su horario sin pisar los bloqueos del local ni lo que ya atendió hoy
+      update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second'
+       where provider_id = pid and staff_id = p_staff and status = 'hold'
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      delete from public.bookings where provider_id = pid and source = 'block' and staff_id = p_staff
+         and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+      select tstzmultirange(tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)'))
+             - coalesce(range_agg(b.during), '{}'::tstzmultirange)
+        into pieces
+        from public.bookings b
+       where b.provider_id = pid and (b.staff_id is null or b.staff_id = p_staff) and b.status in ('hold','confirmed','done')
+         and b.during && tstzrange((d + o) at time zone tz, (d + c) at time zone tz, '[)');
+      for piece in select unnest(pieces) loop
+        insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price, staff_id)
+        values (pid, 'Día bloqueado', why, 'block', 'confirmed', lower(piece), upper(piece), 0, p_staff);
+      end loop;
+      nb := nb + 1;
+      continue;
+    end if;
+    for r in select b.id, b.client_id, b.client_name, b.service_name, b.starts_at, b.source, b.status, b.paid_mp + b.paid_wallet as paid,
+                    coalesce(nullif(b.client_phone, ''), (select nullif(pc.phone, '') from public.provider_clients pc where pc.provider_id = pid and pc.user_id = b.client_id limit 1),
+                             (select nullif(pf.phone, '') from public.profiles pf where pf.id = b.client_id)) as tel
+             from public.bookings b
+             where b.provider_id = pid and b.source in ('app','manual') and b.status in ('confirmed','hold')
+               and b.starts_at >= d::timestamp at time zone tz and b.starts_at < (d + 1)::timestamp at time zone tz
+             order by b.starts_at loop
+      if r.status = 'hold' then
+        update public.bookings set status = 'expired', hold_expires_at = now() - interval '1 second' where id = r.id;   -- no estaba pagado
+        continue;
+      end if;
+      -- sin devolución automática: el prestador se encarga (devuelve la seña o reprograma)
+      update public.bookings set status = 'cancelled_provider', refund_pending = 0, hold_expires_at = null,
+             settle_by_provider = (r.source = 'app' and r.paid > 0) where id = r.id;
+      perform public.stamp_refund(r.id);
+      if r.source = 'app' then perform public.notify_booking(r.id, 'cancel'); end if;
+      lst := lst || jsonb_build_object('id', r.id, 'name', r.client_name, 'service', r.service_name, 'day', to_char(d, 'YYYY-MM-DD'),
+                                       'time', to_char(r.starts_at at time zone tz, 'HH24:MI'), 'app', r.client_id is not null, 'tel', r.tel, 'paid', r.paid);
+    end loop;
+    -- las vacaciones de un integrante no se borran: quedan dormidas ('expired', fuera de la no superposición) mientras el
+    -- local esté cerrado, y bookings_block_reopen las vuelve a activar si el local reabre ese día
+    update public.bookings set status = 'expired'
+     where provider_id = pid and source = 'block' and staff_id is not null and status = 'confirmed'
+       and coalesce(service_name, '') like '🏖️%' and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    delete from public.bookings where provider_id = pid and source = 'block'
+       and not (staff_id is not null and coalesce(service_name, '') like '🏖️%')
+       and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz;
+    insert into public.bookings (provider_id, client_name, service_name, source, status, starts_at, ends_at, price)
+    values (pid, 'Día bloqueado', why, 'block', 'confirmed', (d + o) at time zone tz, (d + c) at time zone tz, 0);
+    nb := nb + 1;
+  end loop;
+  return jsonb_build_object('blocked', nb, 'cancelled', lst);
+end $$;
+
+
+-- ---------- Al reabrir el local, las vacaciones de los integrantes vuelven ----------
+create or replace function public.bookings_block_reopen() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare tz text; d date; r record;
+begin
+  if old.source <> 'block' or old.staff_id is not null or old.status <> 'confirmed'
+     or coalesce(old.service_name, '') not like '🏖️%' then
+    return null;
+  end if;
+  -- el negocio se borró (borrado en cascada): no hay nada que volver a activar
+  if not exists (select 1 from public.providers where id = old.provider_id) then return null; end if;
+  tz := public.provider_tz(old.provider_id); d := (old.starts_at at time zone tz)::date;
+  -- sigue cerrado por otro 🏖️ del local ese día
+  if exists (select 1 from public.bookings where provider_id = old.provider_id and source = 'block' and staff_id is null
+               and status = 'confirmed' and coalesce(service_name, '') like '🏖️%'
+               and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz) then
+    return null;
+  end if;
+  for r in select id from public.bookings
+            where provider_id = old.provider_id and source = 'block' and staff_id is not null and status = 'expired'
+              and coalesce(service_name, '') like '🏖️%'
+              and starts_at >= d::timestamp at time zone tz and starts_at < (d + 1)::timestamp at time zone tz loop
+    begin
+      update public.bookings set status = 'confirmed' where id = r.id;
+    exception when exclusion_violation then
+      null;   -- algo ya ocupa ese rato de su carril: esa parte queda dormida
+    end;
+  end loop;
+  return null;
+end $$;
+revoke all on function public.bookings_block_reopen() from public, anon, authenticated;
+drop trigger if exists bookings_block_reopen on public.bookings;
+create trigger bookings_block_reopen after delete on public.bookings
+  for each row execute function public.bookings_block_reopen();
+
+revoke all on function public.block_days(date, date, text, bigint) from public, anon;
+grant execute on function public.block_days(date, date, text, bigint) to authenticated;
+
+-- ===================== 20261207220000_empleados_borrar_nombres.sql =====================
+-- F1 · Empleados (D68 (15)): al borrarse el negocio se borran los nombres de su equipo.
+--   · provider_teardown (como en 20261112120000_borrar_profesional.sql): además, cada integrante pasa a «Profesional» y
+--     queda inactivo (el nombre no puede quedar vacío; el índice de nombres repetidos es solo de los activos);
+--   · my_bookings (como en 20261207160000_empleados_turnero.sql): de un negocio borrado no devuelve staff_name.
+-- Los avisos que ya le llegaron al cliente («ahora es con …») quedan como se mandaron.
+
+create or replace function public.provider_teardown(pid bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; n int := 0;
+begin
+  if pid is null or not public.owns_provider(pid) then raise exception 'not_found'; end if;
+  for r in select id from public.bookings where provider_id = pid and status in ('confirmed','hold') and source = 'app' and starts_at > now() loop
+    perform public.cancel_by_provider(r.id); n := n + 1;
+  end loop;
+  update public.providers set status = 'deleted', owner_id = null, updated_at = now() where id = pid;
+  delete from public.bookings where provider_id = pid and source in ('manual','block') and starts_at > now();
+  delete from public.provider_clients where provider_id = pid;
+  delete from public.walkins where provider_id = pid;
+  delete from public.expenses where provider_id = pid;
+  delete from public.cash_closings where provider_id = pid;
+  delete from public.products where provider_id = pid;
+  -- la llave se borra sola (purge_mp_accounts) cuando ya no hace falta para devoluciones ni consultas
+  update public.mp_accounts set status = 'refunds_only', disconnected_at = now() where provider_id = pid and status = 'active';
+  update public.provider_private set phone = null, dni_number = null, dni_paths = '{}', mp_user_id = null, mp_connected = false where provider_id = pid;
+  -- F1 (D68 (15)): los nombres del equipo
+  update public.provider_staff set name = 'Profesional', active = false, removed_at = coalesce(removed_at, now()) where provider_id = pid;
+  return jsonb_build_object('status','deleted','cancelled', n);
+end $$;
+
+-- ---------- Mis turnos: sin el nombre del integrante de un negocio borrado ----------
+create or replace function public.my_bookings() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(x order by x.starts_at desc), '[]') from (
+    select b.id, b.provider_id, b.service_id, p.name as provider_name, p.address, p.hue,
+           coalesce(sv.category_id, (select pc.category_id from public.provider_categories pc where pc.provider_id = p.id and pc.is_primary limit 1)) as category,
+           b.service_name, b.starts_at, b.ends_at, b.status, b.price, b.discount_pct, b.deposit, b.paid_mp, b.paid_wallet,
+           least(b.client_fee, b.app_fee) as client_fee, b.client_fee as fee_due, b.paid_mp_fee, b.mp_fee, b.mp_fee_pct, b.settle_by_provider, b.cashback, b.series_id, b.attendance_ok, b.addons, b.intake, c.tz, sv.repeat_days, sv.prep_note,
+           exists (select 1 from public.reviews r where r.booking_id = b.id) as reviewed, b.pay_method, p.photo_path,
+           exists (select 1 from public.loyalty_events le where le.booking_id = b.id and le.kind = 'earn') as stamped,
+           rf.amount as refund_amount, rf.done_at as refund_done_at, rf.reason as refund_reason,
+           case when rf.amount is null then null when rf.open then 'pending' else 'done' end as refund_status,
+           public.client_blocked(b.provider_id, b.client_id) as no_slots,
+           b.staff_id, case when p.status <> 'deleted' then ps.name end as staff_name
+    from public.bookings b join public.providers p on p.id = b.provider_id join public.cities c on c.id = p.city_id
+    left join public.services sv on sv.id = b.service_id
+    left join public.provider_staff ps on ps.id = b.staff_id
+    left join lateral (select sum(r.amount)::int as amount, max(r.done_at) as done_at, min(r.reason) as reason,
+                              bool_or(r.status in ('pending','failed')) as open
+                       from public.refunds r where r.booking_id = b.id and r.status <> 'cancelled' having count(*) > 0) rf on true
+    where b.client_id = auth.uid() and b.source = 'app'
+    order by b.starts_at desc limit 200) x
+$$;
+
+-- ---------- Ocupación: de todo el negocio o de un integrante (D68 (13)) ----------
+drop function if exists public.provider_occupancy(date, date);
+

@@ -615,6 +615,102 @@ async function turnoConMargen(p) {
   await pg.click("[data-act=blockOpen]"); await pg.fill("#bkf", "20:00"); await pg.fill("#bkt", "21:00"); await pg.click("#fBlock button[type=submit]"); await wait(600);
   ok("bloqueo guardado en la base", (await q("select count(*)::int c from bookings where source='block'"))[0].c === 1);
   await pg.evaluate((x) => { S.aday = x; render() }, d); await wait(300);
+  // ---------- F1 · Empleados (3b): Perfil → Equipo en vivo ----------
+  // al final la deja con un solo integrante activo, como antes (agendar a mano con integrante llega en la parte siguiente)
+  {
+    const pidS = (await q("select id from providers where name like 'Sofía%'"))[0].id;
+    const provName = (await q("select name from providers where id = $1", [pidS]))[0].name;
+    const team = async () =>
+      await q(`select s.name, s.is_default, s.active, s.own_hours, (select count(*)::int from service_staff ss where ss.staff_id = s.id) svcs,
+                      (select coalesce(json_agg(json_build_object('dow', h.dow, 'shift', h.shift, 'opens', h.opens::text, 'closes', h.closes::text)), '[]') from staff_hours h where h.staff_id = s.id) hours
+                 from provider_staff s where s.provider_id = $1 order by s.id`, [pidS]);
+    const teamUntil = async (test) => { for (let i = 0; i < 30; i++) { if (test(await team())) return true; await wait(200); } return false; };
+    const nSvcs = (await q("select count(*)::int c from services where provider_id = $1 and active", [pidS]))[0].c;
+    await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
+    ok("F1: Perfil → Equipo tiene su dirección y muestra solo a la titular («Vos»)",
+       pg.url().endsWith("/panel/perfil?ver=equipo") && (await pg.locator(".eqrow").count()) === 1 && (await pg.locator(".eqyou").count()) === 1, pg.url());
+    await pg.click("[data-act=eqAdd]");
+    ok("F1: la primera vez que suma a alguien, «¿Vos también atendés?»", (await pg.locator(".eqme").count()) === 1);
+    await pg.fill("#eqn", "Lucía"); await pg.fill("#eqmy", "Sofía");
+    // Lucía hace solo el primer servicio y tiene horario propio: los martes a la tarde
+    // (la casilla va oculta dentro de su etiqueta, como los rubros: se toca la etiqueta)
+    const boxes = pg.locator(".eqsvcs label");
+    for (let i = 1; i < (await boxes.count()); i++) await boxes.nth(i).click();
+    await pg.click("[data-act=eqOwn][data-v='1']");
+    await pg.check("#hd2");
+    for (const dow of [0, 1, 3, 4, 5, 6]) await pg.uncheck("#hd" + dow);
+    await pg.uncheck("#hm2"); await pg.check("#ht2"); await pg.fill("#htf2", "15:00"); await pg.fill("#htt2", "20:00");
+    await pg.click("#fEquipo [type=submit]");
+    const want = (r) => r.length === 2 && r[0].is_default && r[0].name === "Sofía" && r[0].active && r[0].svcs === nSvcs
+      && !r[1].is_default && r[1].name === "Lucía" && r[1].active && r[1].own_hours && r[1].svcs === 1
+      && JSON.stringify(r[1].hours) === JSON.stringify([{ dow: 2, shift: 2, opens: "15:00:00", closes: "20:00:00" }]);
+    ok("F1: Lucía queda en la base con su servicio y su horario, y la titular con el nombre que escribió",
+       await teamUntil(want), JSON.stringify(await team()));
+    ok("F1: el equipo en pantalla: Sofía (Vos) y Lucía con horario propio",
+       (await pg.locator(".eqrow").allTextContents()).some((t) => t.includes("Lucía") && t.includes("Horario propio")));
+    // «No atiendo» con turnos por delante: muestra los turnos y no la desactiva
+    await pg.click(".eqrow:has(.eqyou) [data-act=eqOff]"); await wait(300);
+    ok("F1: «No atiendo» con turnos por delante los muestra antes (la reserva de Ana) y no cambia nada",
+       /turnos? por delante/.test(await pg.locator(".eqask").innerText()) && (await pg.locator(".eqask li").count()) >= 1 && (await pg.locator("[data-act=eqOffOk]").count()) === 0
+       && (await team())[0].active);
+    await pg.click("[data-act=eqAskNo]");
+    // 3b-2 · la Agenda por integrante: un martes (Lucía trabaja los martes de 15 a 20)
+    {
+      const staffId = async (name) => (await q("select id from provider_staff where provider_id = $1 and name = $2", [pidS, name]))[0].id;
+      const idL = await staffId("Lucía"), idS = await staffId("Sofía");
+      await pg.click("[data-act=eqBack]"); await wait(200);
+      await pg.click("[data-btab=agenda]"); await wait(300);
+      ok("3b-2: con equipo, la Agenda muestra «Todos», Sofía y Lucía",
+         (await pg.locator(".agstaff button").allTextContents()).join("|") === "Todos|Sofía|Lucía", (await pg.locator(".agstaff button").allTextContents()).join("|"));
+      const tue = await pg.evaluate(() => { for (let i = 2; ; i++) { const k = dkey(addDays(i)); if (new Date(k + "T12:00:00").getDay() === 2) return k } });
+      await pg.evaluate((x) => { S.aday = x; render() }, tue); await wait(200);
+      await pg.click(".agstaff button:has-text('Lucía')"); await wait(200);
+      ok("3b-2: la Agenda de Lucía tiene su horario y sus huecos para ofrecer",
+         /15:00–20:00/.test(await pg.locator(".tl-top").innerText()) && (await pg.locator(".tl-gap [data-act=offerGap]").count()) > 0, await pg.locator(".tl-top").innerText());
+      await pg.click("[data-act=manOpen]");
+      ok("3b-2: agendar a mano arranca con Lucía (la elegida en la Agenda)", (await pg.locator("#mst option:checked").textContent()) === "Lucía");
+      await pg.fill("#mcl", "Pedro F1"); await pg.click("#fManual [type=submit]");
+      ok("3b-2: el turno a mano queda con Lucía en la base",
+         await until("select staff_id from bookings where client_name = 'Pedro F1'", [], (r) => r[0] && +r[0].staff_id === +idL));
+      await pg.click(".agstaff button:has-text('Todos')"); await wait(200);
+      await pg.click(".ev:has-text('Pedro F1')"); await wait(200);
+      await pg.click("[data-act=reasOpen]"); await pg.selectOption("#rast", String(idS)); await pg.click("[data-act=bReassign]");
+      ok("3b-2: «Pasar el turno» a Sofía queda en la base (booking_reassign)",
+         await until("select staff_id from bookings where client_name = 'Pedro F1'", [], (r) => r[0] && +r[0].staff_id === +idS));
+      await pg.click(".agstaff button:has-text('Lucía')"); await wait(200);
+      await pg.click("[data-act=blockOpen]");
+      await pg.fill("#bkf", "19:00"); await pg.fill("#bkt", "20:00"); await pg.click("#fBlock [type=submit]");
+      ok("3b-2: un bloqueo de horario solo para Lucía", await until("select staff_id from bookings where source = 'block' and provider_id = $1 and staff_id is not null", [pidS], (r) => r.length === 1 && +r[0].staff_id === +idL));
+      await q("delete from bookings where client_name = 'Pedro F1' or (source = 'block' and provider_id = $1 and staff_id is not null)", [pidS]);
+      // 3b-3 · el cliente (sin sesión): «Lo hacen», «¿Con quién?», los horarios de Lucía y la reserva pendiente con ella
+      {
+        const cctx = await b.newContext({ viewport: { width: 400, height: 900 } }); const pc3 = await cctx.newPage(); pc3.on("pageerror", (e) => errs.push(e.message));
+        await pc3.goto(BASE + "/p/" + pidS); await pc3.waitForSelector(".svci"); await pc3.waitForTimeout(400);
+        // Lucía hace un solo servicio (el primero de su ficha): ese dice «Lo hacen Sofía y Lucía» y los otros «Lo hace Sofía»
+        const whos = await pc3.locator(".svci .svc-who").allTextContents();
+        ok("3b-3: el perfil dice quién hace cada servicio", whos.filter((t) => t === "Lo hacen Sofía y Lucía").length === 1 && whos.filter((t) => t === "Lo hace Sofía").length === whos.length - 1, JSON.stringify(whos));
+        await pc3.click(".svci:has-text('Lucía')"); await pc3.waitForTimeout(300);
+        ok("3b-3: «¿Con quién?» con Cualquiera, Sofía y Lucía", (await pc3.locator(".conq button").allTextContents()).join("|") === "Cualquiera|Sofía|Lucía",
+           (await pc3.locator(".conq button").allTextContents()).join("|"));
+        await pc3.click(".conq button:has-text('Lucía')"); await pc3.waitForTimeout(300);
+        const days = await pc3.evaluate(() => [...document.querySelectorAll(".wk .wd:not([disabled])")].map((d) => new Date(d.dataset.day + "T12:00:00").getDay()));
+        ok("3b-3: con Lucía, solo los martes", days.length > 0 && days.every((d) => d === 2), JSON.stringify(days));
+        await pc3.click(".wk .wd:not([disabled]) >> nth=0"); await pc3.waitForTimeout(200);
+        await pc3.click(".slot[data-slot] >> nth=0"); await pc3.click("[data-act=reservarT]"); await pc3.waitForTimeout(400);
+        ok("3b-3: sin sesión, el ticket de la reserva dice «con Lucía»", (await pc3.locator(".tk").innerText().catch(() => "")).includes("con Lucía"));
+        await cctx.close();
+      }
+      await pg.click(".agstaff button:has-text('Todos')"); await wait(200);
+      await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
+    }
+    // dar de baja a Lucía (no tiene turnos) y volver a dejar el nombre del negocio a la titular
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqOff]"); await pg.click("[data-act=eqOffOk]");
+    ok("F1: dar de baja a Lucía", await until(`select active from provider_staff where provider_id = $1 and name = 'Lucía'`, [pidS], (r) => r[0] && r[0].active === false));
+    ok("F1: Lucía pasa a «No atienden»", (await pg.locator(".eqrow.off").allTextContents()).some((t) => t.includes("Lucía")));
+    await pg.click(".eqrow:has(.eqyou) [data-act=eqEdit]"); await pg.fill("#eqn", provName); await pg.click("#fEquipo [type=submit]");
+    ok("F1: editar el nombre de la titular", await until(`select name from provider_staff where provider_id = $1 and is_default`, [pidS], (r) => r[0] && r[0].name === provName));
+    await pg.click("[data-act=eqBack]"); await wait(300);
+  }
   // productos y gastos
   await pg.click("[data-btab=productos]"); await pg.click("[data-act=prodOpen]"); await pg.fill("#pnn", "Gel top coat"); await pg.fill("#pnp", "8000"); await pg.fill("#pns", "3");
   await pg.click("#fProd button[type=submit]"); await wait(600);

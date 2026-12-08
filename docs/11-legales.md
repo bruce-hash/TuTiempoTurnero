@@ -9,6 +9,9 @@ Las dos páginas están en la app (`src/views/legal/privacidad.js` y `src/views/
   minúscula («Datos que recopilamos» en vez de «DATOS QUE RECOPILAMOS») y el correo de contacto como link.
 - La versión ampliada que tenía la app (lo que la app hace y el PDF no dice) quedó abajo, en **«Propuesta v1.1»**, para
   revisarla con el abogado. Hasta que la apruebe, la app no la muestra.
+- **7/12 · F1 · Empleados (D68 (15)):** /privacidad suma la sección «Personas que atienden en cada negocio» (el nombre que
+  carga el negocio, quién lo ve, el consentimiento a cargo del negocio y que se borra con la baja del negocio). Es la
+  única parte de /privacidad que no viene del PDF del abogado: **revisarla con él**.
 - **/terminos** sigue con la marca **«Borrador pendiente de revisión legal»** hasta que el abogado entregue el texto. Se llega desde:
 
 - el pie de todas las páginas: «Términos y condiciones · Política de privacidad»;

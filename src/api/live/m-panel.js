@@ -9,11 +9,38 @@ import { S } from "../../state.js";
 // Escrituras del panel del prestador (agenda, clientes, caja, productos, gastos, avisos y horarios), todas por saved().
 // Lo que crea una fila guarda su id en el objeto de la app.
 Object.assign(LM, {
+  // F1 · Empleados (D68): el equipo desde el panel. Cada una vuelve a leer el equipo de la base y devuelve lo que contestó
+  // (los turnos futuros afectados, que el panel muestra para que la dueña decida: ninguna cancela ni mueve turnos)
+  staffSave: (id, name, services) =>
+    saved(sb.rpc("staff_save", { p_id: id || null, p_name: name, p_services: services })).then(async (res) => {
+      await liveApi.loadStaff(S.me);
+      return res;
+    }),
+  staffHoursSave: (id, own, rows) =>
+    saved(sb.rpc("staff_hours_save", { p_staff: id, p_own: !!own, p_hours: rows || [] })).then(async (res) => {
+      await liveApi.loadStaff(S.me);
+      return res;
+    }),
+  staffSetActive: (id, active) =>
+    saved(sb.rpc("staff_set_active", { p_staff: id, p_active: !!active })).then(async (res) => {
+      await liveApi.loadStaff(S.me);
+      return res;
+    }),
+  serviceStaffSet: (service, ids) =>
+    saved(sb.rpc("service_staff_set", { p_service: service, p_staff: ids })).then(async (res) => {
+      await liveApi.loadStaff(S.me);
+      return res;
+    }),
   // 7/11 · Feriados: Abro (true) / Cierro (false). Cierro devuelve lo mismo que block_days ({blocked, cancelled}).
   holidayDecide: (day, open) => saved(sb.rpc("holiday_decide", { p_day: day, p_open: open })),
   // 4/11 · Bloque 3: ofrecer un hueco libre a todos los seguidores (user null) o a uno. Devuelve {id, sent}.
-  offerSlot: (day, from, to, user) =>
-    saved(sb.rpc("offer_slot", { p_starts: localToIso(day, from), p_ends: localToIso(day, to), p_user: user || null })),
+  // F1: staff, de quién es el hueco (sin él, el único activo: con equipo la base pide staff_required)
+  offerSlot: (day, from, to, user, staff) =>
+    saved(
+      sb.rpc("offer_slot", { p_starts: localToIso(day, from), p_ends: localToIso(day, to), p_user: user || null, p_staff: staff == null ? null : staff }),
+    ),
+  // F1 (D68 (5)): pasar un turno a otra persona del equipo (mismo horario; al cliente de la app le llega el aviso)
+  reassignBooking: (booking, staff) => saved(sb.rpc("booking_reassign", { p_booking: booking.id, p_staff: staff })),
   // D45: eliminar de la lista (contacto a mano: se borra; cliente de la app: sale de Clientes), bloquear y desbloquear.
   // cancel: con turnos futuros, true los cancela con la devolución de siempre y false los deja.
   removeClient: (client, cancel) => saved(sb.rpc("remove_client", { p_client: client.id, p_cancel: cancel == null ? null : !!cancel })),
@@ -50,6 +77,8 @@ Object.assign(LM, {
           starts_at: localToIso(booking.date, booking.time),
           ends_at: localToIso(booking.date, fromMin(toMin(booking.time) + booking.dur)),
           price: booking.price || 0,
+          // F1: quién lo atiende (un bloqueo sin integrante es de todo el local)
+          staff_id: booking.staff == null ? null : booking.staff,
         })
         .select("id")
         .single(),

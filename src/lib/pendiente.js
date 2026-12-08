@@ -3,7 +3,8 @@
 //   S.pending = { a, pid, svc, day, time, at }
 //     a: "reservar" (un horario elegido), "seguir" (a un prestador), "lista" (avisarme si se libera un turno ese día)
 //        o "negocio" (registrar un negocio)
-//     pid, svc (clave del servicio, skey), day (AAAA-MM-DD), time (HH:MM): solo ids, nada personal
+//     pid, svc (clave del servicio, skey), day (AAAA-MM-DD), time (HH:MM), con (F1: el integrante elegido, si eligió):
+//     solo ids, nada personal
 //     at: cuándo se pidió (vence a las 2 horas)
 // Sobrevive a la vuelta de Google (sessionStorage, misma pestaña) y al link de confirmación del email, aunque se abra
 // en otro navegador o en otro celular: viaja en los metadatos de la cuenta nueva (tt_pending) y se borra al usarla.
@@ -34,6 +35,9 @@ export function cleanPending(raw) {
       return null;
     }
     Object.assign(out, { svc: raw.svc, day: raw.day, time: raw.time });
+    if (/^\d{1,12}$/.test(String(raw.con || ""))) {
+      out.con = +raw.con;
+    }
   }
   if (raw.a === "lista") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raw.day || "")) {

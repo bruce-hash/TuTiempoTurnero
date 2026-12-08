@@ -207,6 +207,16 @@ await enviar();
 await caso("cancel", "cliente", "El profesional cancela el turno (cancel_by_provider)", () => q("select cancel_by_provider($1)", [bCan], owner),
   { dev: "celu-cliente", title: /^Se canceló tu turno$/ }, { to: "cliente@avisos.test", subject: /canceló tu turno/ });
 
+// F1 (D68 (6)): el dueño pasa el turno a otro integrante (booking_reassign)
+const bRea = await reservaPagada(80);
+await enviar();
+await caso("reassign", "cliente", "El profesional pasa el turno a otro integrante (booking_reassign)", async () => {
+  const st = Number(await one("insert into provider_staff (provider_id, name, sort) values ($1, 'Pablo Gómez', 1) returning id", [pid]));
+  await q("insert into service_staff (service_id, staff_id, provider_id) values ($1, $2, $3)", [sv, st, pid]);
+  await q("select booking_reassign($1, $2)", [bRea, st], owner);
+}, { dev: "celu-cliente", title: /^Cambió quién te atiende$/, url: /^\/turno\/\d+$/ },
+  { to: "cliente@avisos.test", subject: /^Cambió quién te atiende en Barbería Avisos$/ });
+
 const pc = Number(await one("select id from provider_clients where provider_id = $1 and user_id = $2", [pid, cli]));
 await caso("msg", "cliente", "El profesional le manda un mensaje (Clientes → Mensaje)", () => q("select send_client_messages(array[$1]::bigint[], 'Mañana abrimos más tarde')", [pc], owner),
   { dev: "celu-cliente", title: /^Mensaje de Barbería Avisos$/ }, null);
@@ -224,7 +234,9 @@ await caso("news", "cliente (seguidor)", "«Avisar a tus seguidores» (notify_fo
 
 await caso("offer", "cliente (seguidor)", "«Ofrecer turno» a un seguidor (offer_slot)", async () => {
   const s = slotAt(72);
-  await q("select offer_slot($1, $2::timestamptz, $3)", [s, new Date(new Date(s).getTime() + 1800e3).toISOString(), cli], owner);
+  // F1 (D68 (13)): con dos integrantes (el caso reassign sumó a Pablo), la oferta dice de quién
+  const tit = Number(await one("select id from provider_staff where provider_id = $1 and is_default", [pid]));
+  await q("select offer_slot($1, $2::timestamptz, $3, $4)", [s, new Date(new Date(s).getTime() + 1800e3).toISOString(), cli, tit], owner);
 }, { dev: "celu-cliente", title: /^Turno libre en Barbería Avisos$/ }, null);
 
 // ============================ Profesional: cobros, Mercado Pago, feriados, cuenta, prueba ============================

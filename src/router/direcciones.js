@@ -86,6 +86,8 @@ function describeClient(view) {
           servicio: svc ? skey(svc) : null,
           dia: S.slot && S.slot.date,
           hora: S.slot && S.slot.time,
+          // F1: con quién eligió (sin elegir, «Cualquiera»: no va)
+          con: prov && S.staffPick && S.staffPick.pid == prov.id && S.staffPick.id != null ? S.staffPick.id : null,
           reprogramar: S.reprog,
         }),
         key: `reservar:${S.pid}`,
@@ -172,7 +174,13 @@ export function describe() {
     const clientId = tab === "clientes" && S.cli ? clientIdOf(S.cli) : null;
     // 4/11: Clientes → Seguidores tiene su dirección (/panel/clientes?ver=seguidores; la del push "Nuevo seguidor")
     // D45: y Clientes → Bloqueados (/panel/clientes?ver=bloqueados)
-    const ver = tab === "clientes" && clientId == null && (S.ctab === "seguidores" || S.ctab === "bloqueados") ? S.ctab : null;
+    // F1: y Perfil → Equipo (/panel/perfil?ver=equipo)
+    const ver =
+      tab === "clientes" && clientId == null && (S.ctab === "seguidores" || S.ctab === "bloqueados")
+        ? S.ctab
+        : tab === "perfil" && S.perfVer === "equipo"
+          ? "equipo"
+          : null;
     return {
       url: withParams("/panel/" + PANEL_TABS[tab], { cliente: clientId, ver, historia: S.story ? S.story.i : null }),
       key: `panel:${tab}${clientId != null ? ":cliente:" + clientId : ""}${ver ? ":" + ver : ""}${S.story ? ":historia" : ""}`,

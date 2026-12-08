@@ -4,6 +4,8 @@ import { followersBlockedNote, provActive } from "../../lib/alta.js";
 import { esc, ini } from "../../lib/dom.js";
 import { dayLabel, dm, fromMin, isoToLocal } from "../../lib/fechas.js";
 import { nextGaps } from "../../lib/huecos.js";
+import { hasTeam, staffName } from "../../lib/equipo.js";
+import { ME } from "../../lib/prestadores.js";
 import { S } from "../../state.js";
 import { store } from "../../store.js";
 import { render } from "../../ui/render.js";
@@ -37,13 +39,16 @@ const avatarOf = (fol) =>
 // los huecos de los próximos días para ofrecerle a un seguidor (los ya ofrecidos a esa persona, marcados)
 function offerPicker(fol) {
   const gaps = nextGaps(7);
+  const team = hasTeam(ME());
   return `<div class="folpick"><p class="lbl" style="margin:0 0 6px">Elegí un turno libre para ofrecerle a ${esc(fol.name)}</p>${
     gaps.length
       ? `<div class="folgaps">${gaps
-          .map(({ day, from, to }) => {
+          .map(({ day, from, to, staff }) => {
             const key = day + "|" + fromMin(from);
-            const done = S.offeredTo[fol.id + "|" + key];
-            return `<button type="button" class="slot" data-act="folOfferGo" data-id="${esc(fol.id)}" data-g="${key}" data-z="${fromMin(to)}" ${done ? "disabled" : ""}>${esc(dayLabel(day, true))} · ${fromMin(from)}–${fromMin(to)}${done ? " ✓" : ""}</button>`;
+            const done = S.offeredTo[fol.id + "|" + key + (staff == null ? "" : "|" + staff)];
+            // F1: con equipo, cada hueco es de alguien
+            const who = team ? ` · ${esc(staffName(ME(), staff))}` : "";
+            return `<button type="button" class="slot" data-act="folOfferGo" data-id="${esc(fol.id)}" data-g="${key}" data-z="${fromMin(to)}" data-st="${staff == null ? "" : staff}" ${done ? "disabled" : ""}>${esc(dayLabel(day, true))} · ${fromMin(from)}–${fromMin(to)}${who}${done ? " ✓" : ""}</button>`;
           })
           .join("")}</div>`
       : '<p class="note" style="text-align:left">No tenés huecos libres en los próximos 7 días.</p>'

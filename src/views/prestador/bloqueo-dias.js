@@ -5,6 +5,7 @@ import { esc } from "../../lib/dom.js";
 import { TODAY, addDays, dayLabel, dayWord, dkey, fromMin } from "../../lib/fechas.js";
 import { ME, pr } from "../../lib/prestadores.js";
 import { busy, cfg, isDayBlock, ranges } from "../../lib/turnero.js";
+import { activeId, hasTeam, inLane, laneOf, staffActive, staffCfg, staffName } from "../../lib/equipo.js";
 import { S } from "../../state.js";
 import { store } from "../../store.js";
 import { render } from "../../ui/render.js";
@@ -17,8 +18,9 @@ export function vDayBlocks() {
   const pid = ME();
   const today = TODAY();
   const form = S.db || {};
-  const blocks = store.BOOK.filter((booking) => booking.pid == pid && isDayBlock(booking) && booking.date >= today && booking.status !== "cancelled").sort(
-    (one, other) => one.date.localeCompare(other.date),
+  // F1: los de todo el negocio primero y después los de cada persona del equipo
+  const blocks = store.BOOK.filter((booking) => booking.pid == pid && isDayBlock(booking) && booking.date >= today && booking.status !== "cancelled" && booking.status !== "expired").sort(
+    (one, other) => (laneOf(pid, one) || 0) - (laneOf(pid, other) || 0) || one.date.localeCompare(other.date),
   );
   const conf = cfg(pid);
   // siguiente día con horario después de date (para unir días bloqueados seguidos aunque haya cerrados en el medio)
@@ -32,7 +34,7 @@ export function vDayBlocks() {
   const runs = [];
   blocks.forEach((block) => {
     const last = runs[runs.length - 1];
-    if (last && last.why === block.svc && nextOpen(last.to) === block.date) {
+    if (last && last.why === block.svc && last.staff == laneOf(pid, block) && nextOpen(last.to) === block.date) {
       last.to = block.date;
       last.ids.push(block.id);
     } else {
@@ -40,6 +42,7 @@ export function vDayBlocks() {
         from: block.date,
         to: block.date,
         why: block.svc,
+        staff: laneOf(pid, block),
         ids: [block.id],
       });
     }
@@ -55,6 +58,13 @@ export function vDayBlocks() {
        : ""
    }
    <p class="note" style="text-align:left;margin:0 0 10px">Vacaciones, feriados, un curso… Esos días nadie puede reservarte. Si ya tenés turnos esos días, se cancelan y les avisamos por la app. La seña no la devuelve TuTiempo: vos los llamás para devolverla o darles otro turno. Antes te mostramos la lista.</p>
+   ${
+     hasTeam(pid)
+       ? `<div class="f"><label for="dbst">Para</label><select id="dbst"><option value="">Todo el negocio</option>${staffActive(pid)
+           .map((st) => `<option value="${st.id}" ${st.id == activeId(pid, form.staff) ? "selected" : ""}>${esc(st.name)}</option>`)
+           .join("")}</select></div>`
+       : ""
+   }
    <div class="opts" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="f"><label for="dbf">Desde</label><input id="dbf" type="date" min="${today}" value="${from}"></div><div class="f"><label for="dbt">Hasta</label><input id="dbt" type="date" min="${today}" value="${to}"></div></div>
    <div class="fchips fchips-wrap">${[
      [0, "Solo ese día"],
@@ -73,19 +83,21 @@ export function vDayBlocks() {
      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px"><button type="button" class="btn btn-ghost" data-act="dbAskNo">Volver</button><button type="button" class="btn btn-bad" data-act="dbConfirm">Bloquear y cancelar</button></div></div>`
        : '<button class="btn btn-pri btn-block" type="submit">Bloquear días</button>'
    }
-   ${runs.length ? `<p class="lbl" style="margin-top:14px">Próximos días bloqueados</p><ul class="ag">${runs.map((run) => `<li><span class="ag-t">${ic("descanso")}</span><div><b>${esc(dayLabel(run.from))}${run.to !== run.from ? ` al ${esc(dayLabel(run.to))}` : ""}</b><span>${esc(run.why.replace(/^🏖️\s*/, ""))} · ${run.ids.length} día${run.ids.length > 1 ? "s" : ""} de atención</span></div><button type="button" class="btn btn-ghost btn-sm" data-act="dbDel" data-ids="${run.ids.join(",")}">Desbloquear</button></li>`).join("")}</ul>` : ""}
+   ${runs.length ? `<p class="lbl" style="margin-top:14px">Próximos días bloqueados</p><ul class="ag">${runs.map((run) => `<li><span class="ag-t">${ic("descanso")}</span><div><b>${esc(dayLabel(run.from))}${run.to !== run.from ? ` al ${esc(dayLabel(run.to))}` : ""}</b><span>${esc(run.why.replace(/^🏖️\s*/, ""))}${hasTeam(pid) || run.staff != null ? ` · ${run.staff == null ? "Todo el negocio" : esc(staffName(pid, run.staff))}` : ""} · ${run.ids.length} día${run.ids.length > 1 ? "s" : ""} de atención</span></div><button type="button" class="btn btn-ghost btn-sm" data-act="dbDel" data-ids="${run.ids.join(",")}">Desbloquear</button></li>`).join("")}</ul>` : ""}
   </form>`;
 }
 // bloquea los días con horario entre from y to. En vivo lo hace la base (block_days); en la demo se cancelan
 // los turnos de esos días (sin devolver la seña: la devuelve el prestador) y se devuelven los sellos canjeados.
 // (10/11: cerrar un feriado ya no pasa por acá: no cancela turnos, ver src/actions/feriados.js)
-export function blockDays(from, to, reason) {
+// F1 (D68 (4)): staff, los días libres de una persona del equipo: no cancelan nada (antes se le pasan o cancelan sus
+// turnos) y no tocan los del local; los del local no borran los de una persona (quedan dormidos, como en la base)
+export function blockDays(from, to, reason, staff) {
   const pid = ME();
-  const conf = cfg(pid);
+  const conf = staff != null ? staffCfg(pid, staff) : cfg(pid);
   S.dbAsk = null;
   if (LIVE) {
     api.m
-      .blockDays(from, to, reason)
+      .blockDays(from, to, reason, staff)
       .then((res) => {
         S.dbCancelled = ((res && res.cancelled) || []).map((row) => ({
           name: row.name,
@@ -120,7 +132,27 @@ export function blockDays(from, to, reason) {
       continue;
     }
     const dayBookings = busy(pid, date);
-    if (dayBookings.some((item) => isDayBlock(item))) {
+    if (dayBookings.some((item) => isDayBlock(item) && (laneOf(pid, item) == null || laneOf(pid, item) == staff))) {
+      continue;
+    }
+    if (staff != null) {
+      // solo su horario de ese día: sus bloqueos de horario se reemplazan por el día entero
+      store.BOOK = store.BOOK.filter((item) => !(item.pid == pid && item.date === date && item.type === "block" && laneOf(pid, item) == staff));
+      store.BOOK.push({
+        id: store.BID++,
+        pid: pid,
+        date: date,
+        time: fromMin(rngs[0][0]),
+        dur: rngs[rngs.length - 1][1] - rngs[0][0],
+        svc: "🏖️ " + reason,
+        cliente: "Día bloqueado",
+        staff: staff,
+        type: "block",
+        status: "confirmed",
+        paid: 0,
+        price: 0,
+      });
+      blockedCount++;
       continue;
     }
     dayBookings.filter((item) => item.type !== "block" && item.type !== "walk" && item.status === "confirmed").forEach((booking) => {
@@ -149,6 +181,11 @@ export function blockDays(from, to, reason) {
       });
     });
     dayBookings.filter((item) => item.type === "block").forEach((blockItem) => {
+      // las vacaciones de una persona quedan dormidas mientras el local esté cerrado (en la base, bookings_block_reopen)
+      if (isDayBlock(blockItem) && laneOf(pid, blockItem) != null) {
+        blockItem.status = "expired";
+        return;
+      }
       store.BOOK = store.BOOK.filter((item) => item !== blockItem);
     });
     const start = rngs[0][0];
@@ -168,6 +205,7 @@ export function blockDays(from, to, reason) {
     });
     blockedCount++;
   }
+  S.dbStaff = null;
   S.dbCancelled = cancelled.sort((one, other) => (one.date + one.time).localeCompare(other.date + other.time));
   S.db = null;
   toast(

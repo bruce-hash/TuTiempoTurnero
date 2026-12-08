@@ -122,7 +122,7 @@ ok("otro cliente no ve turnos ajenos", q("select count(*) from bookings where id
 ok("el prestador lo ve en su agenda", q("select count(*) from bookings where id=%s", (b1,), uid=prov)[0][0] == 1)
 ok("otro prestador no lo ve", q("select count(*) from bookings where id=%s", (b1,), uid=prov2)[0][0] == 0)
 busy = q("select * from provider_busy(%s, %s, %s)", (pid, d1, d1), role="anon")
-ok("ocupados públicos sin datos del cliente (solo horario y si el día está bloqueado)", len(busy) == 1 and len(busy[0]) == 3 and busy[0][2] is False)
+ok("ocupados públicos sin datos del cliente (horario, si el día está bloqueado y el integrante, F1)", len(busy) == 1 and len(busy[0]) == 4 and busy[0][2] is False)
 ok("cliente no puede confirmar su pago", err(q("select confirm_payment(array[%s]::bigint[], 'x', 7200)", (b1,), uid=cli1)))
 # monto menor, mayor, series, contracargos…: pruebas/test_cobros.py (Bloque 1)
 cp = q("select confirm_payment(array[%s]::bigint[], 'pay-1', 7200, p_fee_mp => 1200)", (b1,), role="service_role")
