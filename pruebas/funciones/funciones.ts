@@ -126,8 +126,11 @@ async function webhook(pid: number, acc: number | null, payId: string, { firma =
   if (!sinReqId) headers["x-request-id"] = reqId;
   return fn("mp-webhook", new Request(u, { method: "POST", headers, body: JSON.stringify({ type: "payment", data: { id: payId } }) }));
 }
-const evento = async (payId: string, reason: string) =>
-  Number(await one("select count(*) from mp_webhook_events where mp_payment_id = $1 and reason = $2", [payId, reason]));
+// D67: los rechazos de antes de procesar se guardan sin número de pago (una fila por motivo y prestador): se busca por motivo
+const EARLY = ["bad_signature", "stale_signature", "no_signature", "bad_request"];
+const evento = async (payId: string, reason: string) => EARLY.includes(reason)
+  ? Number(await one("select (count(*) > 0)::int from mp_webhook_events where mp_payment_id is null and reason = $1", [reason]))
+  : Number(await one("select count(*) from mp_webhook_events where mp_payment_id = $1 and reason = $2", [payId, reason]));
 const refundsRun = async (key = CRON) => fn("mp-refunds", new Request("https://fn.test/functions/v1/mp-refunds", { method: "POST", headers: { Authorization: `Bearer ${key}` } }));
 async function preference(uid: string, ids: number[], extra: Record<string, unknown> = {}) {
   return fn("mp-create-preference", new Request("https://fn.test/functions/v1/mp-create-preference", {
@@ -250,14 +253,18 @@ ok("mp-webhook: mismo aviso dos veces → 200 y nada nuevo", r.status === 200 &&
 r = await webhook(pid, A.id, "9001", { firma: false });
 ok("mp-webhook: firma inválida → 401", r.status === 401);
 // Paso 1 (v4): un aviso rechazado antes de procesar no es invisible
-const rech = async (id: string, reason: string) => (await q("select reason, detail, hits, provider_id from mp_webhook_events where mp_payment_id = $1 and reason = $2", [id, reason]))[0];
+const rech = async (id: string, reason: string) => (EARLY.includes(reason)
+  ? await q("select reason, detail, hits, provider_id, mp_payment_id from mp_webhook_events where mp_payment_id is null and reason = $1 order by last_at desc limit 1", [reason])
+  : await q("select reason, detail, hits, provider_id, mp_payment_id from mp_webhook_events where mp_payment_id = $1 and reason = $2", [id, reason]))[0];
 let ev = await rech("9001", "bad_signature");
 ok("Paso 1: firma inválida → queda en mp_webhook_events con el motivo y el detalle (sin datos personales)",
    ev && /no coincide con MP_WEBHOOK_SECRET/.test(ev.detail) && Number(ev.provider_id) === pid && ev.hits === 1, JSON.stringify(ev));
 await webhook(pid, A.id, "9001", { firma: false });
 ev = await rech("9001", "bad_signature");
 ok("Paso 1: el mismo aviso rechazado otra vez (reintento de Mercado Pago) suma hits, no otra fila",
-   ev?.hits === 2 && Number(await one("select count(*) from mp_webhook_events where mp_payment_id = '9001' and reason = 'bad_signature'")) === 1);
+   ev?.hits === 2 && Number(await one("select count(*) from mp_webhook_events where provider_id = $1 and reason = 'bad_signature'", [pid])) === 1);
+ok("D67: el rechazo se guarda sin el número de pago (viene de un pedido sin firma válida)", ev?.mp_payment_id === null
+   && Number(await one("select count(*) from mp_webhook_events where mp_payment_id = '9001'")) === 0);
 r = await fn("mp-webhook", new Request(`https://fn.test/functions/v1/mp-webhook?provider=${pid}&account=${A.id}&data.id=9101&type=payment`,
   { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "payment", data: { id: "9101" } }) }));
 ev = await rech("9101", "no_signature");
@@ -290,7 +297,7 @@ r = await fn("mp-webhook", new Request(`https://fn.test/functions/v1/mp-webhook?
 ok("Paso 1: un aviso que no es de un pago (merchant_order) sin firma no llena la tabla", r.status === 401 && Number(await one("select count(*) from mp_webhook_events where mp_payment_id = '77'")) === 0);
 // ---------- 11/11 · H06: avisos rechazados por firma ----------
 {
-  const d = (await q("select diag from mp_webhook_events where mp_payment_id = '9001' and reason = 'bad_signature'"))[0]?.diag;
+  const d = (await q("select diag from mp_webhook_events where provider_id = $1 and reason = 'bad_signature'", [pid]))[0]?.diag;
   const txt = JSON.stringify(d ?? {});
   ok("H06: el rechazo por firma guarda con qué se armó el texto firmado (de dónde salió data.id, request-id, ts, el texto, el comienzo del v1)",
      d?.id_from === "url" && d?.id_url === "9001" && /^[0-9a-f-]{36}$/.test(d?.request_id ?? "") && /^\d{13}$/.test(d?.ts ?? "")
@@ -323,10 +330,10 @@ ok("Paso 1: un aviso que no es de un pago (merchant_order) sin firma no llena la
   ok("H06: cada firma válida queda en mp_webhook_status (por prestador, con la variante que validó)",
      okRow && okRow.last_ok_at && /clave 2/.test(okRow.last_ok_via) && Number(okRow.ok_hits) >= 3, JSON.stringify(okRow));
   ok("H06: un rechazo con una firma válida después ya no está abierto (el aviso de Para revisar se apaga solo)",
-     (await one("select public.mp_webhook_rejected_open($1, (select last_at from mp_webhook_events where mp_payment_id = '9001' and reason = 'bad_signature'))", [pid])) === false);
+     (await one("select public.mp_webhook_rejected_open($1, (select last_at from mp_webhook_events where provider_id = $1 and reason = 'bad_signature'))", [pid])) === false);
   await webhook(pid, A.id, "9001", { firma: false });
   ok("H06: …y uno nuevo después de la última firma válida, sí",
-     (await one("select public.mp_webhook_rejected_open($1, (select last_at from mp_webhook_events where mp_payment_id = '9001' and reason = 'bad_signature'))", [pid])) === true);
+     (await one("select public.mp_webhook_rejected_open($1, (select last_at from mp_webhook_events where provider_id = $1 and reason = 'bad_signature'))", [pid])) === true);
   // el aviso del webhook del panel de Mercado Pago: sin ?provider, con el user_id de la cuenta conectada que cobró
   const bp = await book();
   mp.pago({ id: "9106", collector: "1001", status: "approved", amount: 6000, fee: 1000, ref: bp.join(",") });
@@ -337,7 +344,7 @@ ok("Paso 1: un aviso que no es de un pago (merchant_order) sin firma no llena la
   r = await panel(`ts=${t},v1=${"0".repeat(64)}`, 1001);
   ev = await rech("9106", "bad_signature");
   ok("H06: el aviso del panel rechazado por firma queda con su prestador (por el user_id) y el user_id en el diagnóstico",
-     r.status === 401 && ev && Number(ev.provider_id) === pid && (await q("select diag->>'user_id' as u from mp_webhook_events where mp_payment_id = '9106'"))[0]?.u === "1001", JSON.stringify(ev));
+     r.status === 401 && ev && Number(ev.provider_id) === pid && (await q("select diag->>'user_id' as u from mp_webhook_events where provider_id = $1 and reason = 'bad_signature'", [pid]))[0]?.u === "1001", JSON.stringify(ev));
   r = await panel(`ts=${t},v1=${v1}`, 1001);
   ok("H06: el aviso del panel con firma válida y el user_id de una cuenta conectada se procesa: turno confirmado",
      r.status === 200 && (await st(bp[0])) === "confirmed", String(r.status));
@@ -345,11 +352,13 @@ ok("Paso 1: un aviso que no es de un pago (merchant_order) sin firma no llena la
   // x-signature pero no valida con la clave de Webhooks: se ignora (200), queda con su diagnóstico y adelanta la consulta
   {
     const t2 = ts(), reqId2 = crypto.randomUUID();
+    const hitsBad = async () => Number(await one("select coalesce(sum(hits), 0) from mp_webhook_events where reason = 'bad_signature'"));
+    const hb0 = await hitsBad();
     r = await fn("mp-webhook", new Request(`https://fn.test/functions/v1/mp-webhook?provider=${pid}&account=${A.id}&id=9107&topic=payment`,
       { method: "POST", headers: { "x-signature": `ts=${t2},v1=${"fa".repeat(32)}`, "x-request-id": reqId2 }, body: "" }));
     const ign = (await q("select detail, diag->>'id_from' as f, diag->>'manifest' as m from mp_webhook_events where mp_payment_id = '9107' and reason = 'ipn_ignored'"))[0];
     ok("H06: IPN con firma que no valida → 200, ipn_ignored con su diagnóstico (data.id de id=)",
-       r.status === 200 && ign?.f === "ipn" && ign?.m === `id:9107;request-id:${reqId2};ts:${t2};` && (await evento("9107", "bad_signature")) === 0, JSON.stringify(ign));
+       r.status === 200 && ign?.f === "ipn" && ign?.m === `id:9107;request-id:${reqId2};ts:${t2};` && (await hitsBad()) === hb0, JSON.stringify(ign));
   }
   r = await panel(`ts=${t},v1=${v1}`, 5555);
   ok("H06: con el user_id de una cuenta que no está conectada → bad_request con el user_id",

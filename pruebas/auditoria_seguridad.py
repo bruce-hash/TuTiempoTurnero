@@ -290,7 +290,7 @@ n17 = one("select count(*) from expenses where provider_id=%s and concept='Viejo
 finding("S17", f"un gasto fijo desde 1900 crea {n17} filas de una vez (sin límite hacia atrás ni tope de gastos fijos)", not err(r) and n17 > 100)
 q("delete from expenses where provider_id=%s", (evil,)); q("delete from fixed_expenses where provider_id=%s", (evil,))
 # S18: el tope de 500 registros por hora de mp_webhook_events lo llenan avisos falsos
-q("select mp_webhook_event('falso-' || g, null, null, 'bad_signature') from generate_series(1, 500) g")
+q("insert into mp_webhook_events (mp_payment_id, reason, last_at) select 'falso-' || g, 'bad_signature', now() from generate_series(1, 500) g")   # 500 filas de rechazos
 q("select mp_webhook_event('P-REAL', %s, null, 'unknown_provider')", (honest,))
 finding("S18", "500 avisos falsos de Mercado Pago en una hora tapan el registro de los reales en «Para revisar»",
         one("select count(*) from mp_webhook_events where mp_payment_id='P-REAL'") == 0)

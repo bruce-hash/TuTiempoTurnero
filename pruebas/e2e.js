@@ -1683,7 +1683,7 @@ async function turnoConMargen(p) {
   await db.query("select mp_webhook_ok(p.id, 'principal') from providers p where p.name like 'Sofía%'");
   await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => !/no están llegando bien/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
   ok("H06: cuando un aviso vuelve a validar, el aviso de Para revisar se va solo", !/no están llegando bien/.test(await txt()));
-  await db.query("delete from mp_webhook_events where mp_payment_id = '1999000111'"); await db.query("delete from mp_webhook_status");
+  await db.query("delete from mp_webhook_events where mp_payment_id = '1999000111' or (mp_payment_id is null and reason = 'bad_signature')"); await db.query("delete from mp_webhook_status");
   // 7/11: un pago recuperado sin aviso (informativo) no prende "no están llegando bien" y, una vez visto, en la visita
   // siguiente ya no está
   await db.query("select mp_webhook_event('1999000222', p.id, null, 'recovered', 'pago aprobado sin aviso: lo encontró la consulta automática') from providers p where p.name like 'Sofía%'");
