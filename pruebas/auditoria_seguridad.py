@@ -202,11 +202,13 @@ ok("un prestador pendiente no se activa solo", err(q("update providers set statu
 ok("ni marca su DNI como verificado", err(q("update providers set dni_verified=true where id=%s", (spy,), uid=spy_u)))
 t0 = time.time()
 answers = {}
-for d in ["30111222", "30111223", "99999998", "28111222"]:
-    answers[d] = err(q("select set_my_dni(%s)", (d,), uid=spy_u), "dni_taken")
-finding("S06", "set_my_dni responde dni_taken para los DNI de otros prestadores, sin límite de intentos "
+probe = ["30111222", "28111222"] * 3   # DNI de prestadores aprobados, una y otra vez
+for i, d in enumerate(probe):
+    r_ = q("select save_my_dni(%s)", (d,), uid=spy_u)
+    answers[i] = "taken" if not err(r_) and r_[0][0] == {"error": "dni_taken"} else ("limit" if err(r_, "dni_too_many") else "free")
+finding("S06", "save_my_dni responde dni_taken para los DNI de otros prestadores, sin límite de intentos "
         f"({len(answers)} consultas en {time.time() - t0:.2f}s)",
-        answers["30111222"] and answers["28111222"] and not answers["30111223"])
+        sum(1 for v in answers.values() if v == "taken") > 3)
 squat_u = mkuser("ocupa@test.ar", "Octavio")
 r = q("select register_provider('Ocupa', 'x', array['b'], '1', '35123456')", uid=squat_u)
 real_u = mkuser("dueno-real@test.ar", "Dueño real del DNI 35123456")

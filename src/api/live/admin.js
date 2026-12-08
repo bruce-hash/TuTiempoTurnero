@@ -61,6 +61,10 @@ export const liveAdmin = {
       call(sb.rpc("admin_alert_marks_get")).then((marks) => (store.ADM_MARKS = marks || {})).catch(() => null),
       // 7/11 · Feriados: el año en curso y el siguiente (pestaña Comisión → Feriados)
       liveAdmin.adminHolidays().catch(() => null),
+      // D63: los DNI repetidos entre altas («este DNI ya está en otra alta»)
+      call(sb.rpc("admin_dni_dups"))
+        .then((dups) => (S.admDniDups = Object.fromEntries((dups || []).map((dup) => [dup.id, dup.others || []]))))
+        .catch(() => null),
       // D65 (S11): cambios de nombre de profesionales aprobados (últimos 30 días)
       call(sb.rpc("admin_name_changes")).then((rows) => (S.admNames = rows || [])).catch(() => null),
     ]);

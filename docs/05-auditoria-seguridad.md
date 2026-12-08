@@ -19,7 +19,7 @@ dos pruebas estaban en `developer`. Se cerró y esto lo trae, con las pruebas pu
 | S03 | Media | El cupo de emails de Auth se agota desde afuera | **Riesgo aceptado** (6/12, Bruno): sin CAPTCHA por decisión (D61). Queda mitigado en parte: desde el 4/11 no hay ingreso con código por email. El soporte de Turnstile (H30) sigue en la app, apagado mientras `config.js` no traiga `turnstileSiteKey` |
 | S04 | Media | Acaparar horarios con varias cuentas (3 cuentas bloquean 15 horarios sin pagar) | **Cerrado** (7/12, D62): por negocio, como mucho 3 reservas sin pagar de cuentas nuevas a la vez (`bookings_new_account_holds`; el número y los días, desde el admin). Sin CAPTCHA (S03, riesgo aceptado), crear cuentas no tiene freno |
 | S05 | Baja | `reviews.client_id` es público | **Abierto** (se reproduce) |
-| S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Decidido** (7/12, D63), por programar. **Abierto** (se reproducen los dos) |
+| S06 | Media | `dni_taken` responde si un DNI está registrado, sin límite; un alta pendiente con un DNI ajeno bloquea al dueño | **Arreglado** (7/12, D63): 3 intentos por día (`dni_too_many`) y solo bloquea el DNI de un aprobado; el admin ve los repetidos (`admin_dni_dups`). La auditoría muestra `ARREGLADO S06` |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | **Abierto en la documentación** (docs/02, línea 41). Revisar que producción tenga la clave real |
 | S08 | Baja | Logs con respuestas completas de terceros | **En parte**: `email-send` ya no; siguen `mp-oauth` (línea 62) y `mp-create-preference` (línea 77) cuando Mercado Pago responde con error |
 | S09 | Baja | Login CSRF con `token_hash` | **Decidido** (7/12, D64), por programar. **Abierto** (`src/main.js`, `verifyOtp` con el `token_hash` del link) |
@@ -88,7 +88,7 @@ chico.
 | S03 | Media | El cupo de emails de Auth se agota desde afuera | **Mitigado**: el código por email ya no crea cuentas (D32, `shouldCreateUser: false`) y la app tiene Turnstile (H30). Queda activarlo en Supabase Auth y cargar `turnstileSiteKey` (docs/02). |
 | S04 | Media | Acaparar horarios con varias cuentas | Abierto. Mitigado en parte: con Turnstile activado, cada cuenta nueva pide el desafío. |
 | S05 | Baja | `reviews.client_id` público | Abierto |
-| S06 | Media | `dni_taken` responde si un DNI está registrado | Abierto |
+| S06 | Media | `dni_taken` responde si un DNI está registrado | Arreglado (D63) |
 | S07 | Baja | `MP_WEBHOOK_SECRET=pendiente` en docs/02 | Abierto (docs/02, línea 41) |
 | S08 | Baja | Logs con respuestas completas de terceros | Abierto (`mp-oauth:62`, `mp-create-preference:69`, `email-send:51`) |
 | S09 | Baja | Login CSRF con `token_hash` | Abierto (`main.js:100`) |
