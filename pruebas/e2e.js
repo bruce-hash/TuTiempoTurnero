@@ -2060,8 +2060,27 @@ async function turnoConMargen(p) {
   await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
   ok("C29: el admin apaga las tarjetas de sellos", (await q("select stamps_on from app_settings"))[0].stamps_on === false && (await p3.getAttribute("[data-act=admStamps]", "aria-pressed")) === "false"
      && /no se ven en ningún lado y no se suman sellos/.test(await p3.locator("#app").innerText()));
-  await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
-  ok("C29: …y las vuelve a encender", (await q("select stamps_on from app_settings"))[0].stamps_on === true);
+  // espera a que el interruptor vuelva a estar habilitado (termina el guardado anterior) y a la base
+  await p3.waitForSelector("[data-act=admStamps]:not([disabled])"); await p3.click("[data-act=admStamps]");
+  ok("C29: …y las vuelve a encender", await until("select stamps_on from app_settings", [], (rows) => rows[0].stamps_on === true));
+  // ---------- D62 (S04): tope de reservas sin pagar de cuentas nuevas, desde Comisión ----------
+  // la carga del panel del admin vuelve a dibujar la pantalla: se espera a que termine antes de escribir (en el CI, más
+  // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
+  await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds"); await p3.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+  ok("D62: el admin ve el tope (3 reservas, cuentas de menos de 7 días)", (await p3.inputValue("#nhMax")) === "3" && (await p3.inputValue("#nhDays")) === "7");
+  // 600 ms: un segundo envío del mismo formulario antes de 450 ms se toma como doble toque y se ignora (formularios.js)
+  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(600);
+  ok("D62: un tope fuera de rango no se guarda", /de 1 a 50/.test(await p3.locator("#nherr").innerText()) && (await q("select new_holds_max from app_settings"))[0].new_holds_max === 3);
+  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10");
+  const nhIn = [await p3.inputValue("#nhMax"), await p3.inputValue("#nhDays")].join("/");
+  const nhResp = p3.waitForResponse((r) => r.url().includes("/rpc/admin_set_new_holds"), { timeout: 8000 }).catch(() => null);
+  await p3.click("#fNewHolds [type=submit]");
+  const nhR = await nhResp;
+  const nhInfo = nhR ? `${nhR.status()} ${(await nhR.text().catch(() => "")).slice(0, 200)}` : "sin pedido";
+  const nhOk = await until("select new_holds_max, new_account_days from app_settings", [], (rows) => rows[0].new_holds_max === 4 && rows[0].new_account_days === 10);
+  const nh = (await q("select new_holds_max, new_account_days from app_settings"))[0];
+  ok("D62: el admin lo cambia", nhOk, `${JSON.stringify(nh)} · campos ${nhIn} · ${nhInfo} · ${await p3.locator("#nherr").innerText().catch(() => "")}`);
+  await q("update app_settings set new_holds_max = 3, new_account_days = 7");
   // ---------- Bloque D (D26): "Exigir DNI para aprobar prestadores" apagada desde Comisión ----------
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("[data-act=admReqDni]");
   ok("D26: la opción está activada", (await p3.getAttribute("[data-act=admReqDni]", "aria-pressed")) === "true");
@@ -2146,7 +2165,8 @@ async function turnoConMargen(p) {
   await ctx6.close();
   // ---------- D33: una cuenta es de cliente o de negocio ----------
   const ctx8 = await b.newContext({ viewport: { width: 1366, height: 900 } }); const p8 = await ctx8.newPage(); p8.on("pageerror", (e) => errs.push(e.message));
-  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin");
+  // como en los otros ingresos: el arranque vuelve a dibujar la pantalla (y borra lo escrito) hasta que terminan sus pedidos
+  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin"); await p8.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await p8.fill("#ai_e", "sofia@test.ar"); await p8.fill("#ai_p", "prestador123"); await p8.click("#fLogin button[type=submit]"); await p8.waitForSelector(".bhead", { timeout: 8000 }).catch(() => {}); await p8.waitForTimeout(400);
   ok("C13: desde /ingresar, el prestador entra a su Agenda", new URL(p8.url()).pathname === "/panel/agenda", p8.url() + " " + (await p8.locator("#app").innerText().catch(() => "")).slice(0, 300));
   await p8.click("nav .acct-btn"); await p8.waitForSelector("#acctMenu:not([hidden])");
@@ -2525,6 +2545,10 @@ async function turnoConMargen(p) {
         values ($1,$2,$3,'Corte','manual','confirmed',($4||' '||$5)::timestamp at time zone 'America/Argentina/Buenos_Aires',($4||' '||$5)::timestamp at time zone 'America/Argentina/Buenos_Aires' + interval '40 minutes',5000)`,
         [sofiP, sv6.id, n, dia6, ["10:00", "11:00", "12:00", "13:00"][i]]);
     }
+    // D62: una reserva esperando el pago de la seña se ve «En pago» en la Agenda
+    await q(`insert into bookings (provider_id, service_id, client_id, client_name, service_name, source, status, starts_at, ends_at, price, hold_expires_at)
+      values ($1,$2,(select id from auth.users where email='ana@test.ar'),'Toque Pago','Corte','app','hold',($3||' 14:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',
+              ($3||' 14:00')::timestamp at time zone 'America/Argentina/Buenos_Aires' + interval '40 minutes',5000, now() + interval '30 minutes')`, [sofiP, sv6.id, dia6]);
     for (const [label, opts] of [["celular", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }], ["compu", { viewport: { width: 1366, height: 860 } }]]) {
       const ctx = await b.newContext(opts); const p6 = await ctx.newPage(); p6.on("pageerror", (e) => errs.push(e.message));
       await p6.goto(BASE + "/ingresar"); await p6.waitForSelector("#ai_e");
@@ -2539,6 +2563,7 @@ async function turnoConMargen(p) {
         if (await abierto(nombres[ids.indexOf(id)])) bien++;
       }
       ok(`10/11: ${label}: tocar 6 turnos seguidos (también uno ya abierto) abre cada detalle a la primera`, bien === 6, `${bien}/6`);
+      if (label === "celular") ok("D62: la reserva esperando la seña se ve «En pago» en la Agenda", /En pago/.test(await p6.locator(".ev", { hasText: "Toque Pago" }).innerText().catch(() => "")));
       // la Agenda se pone al día (llega un turno nuevo) justo entre que el dedo baja y sube
       // la pantalla quieta (el toque anterior la llevó hasta el detalle) y el turno a la vista, antes de apoyar el dedo
       // al centro de la ventana: con scrollIntoViewIfNeeded podía quedar en el borde de arriba, debajo de la cabecera fija

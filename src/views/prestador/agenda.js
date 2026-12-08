@@ -194,7 +194,7 @@ export function vBAgendaT() {
       const topPx = (start - top) * pxPerMin;
       const heightPx = Math.max(item.dur * pxPerMin, 30);
       return `<button class="ev ${kindClass(item)} ${outOfHours(item, rngs) ? "outh" : ""} ${item.status === "done" ? "done" : ""} ${item.status === "noshow" ? "ns" : ""} ${String(S.sel) === String(item.id) ? "sel" : ""} ${col ? "c2" : ""}" style="top:${topPx}px;height:${heightPx}px" data-sel="${item.id}">
-      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}${outOfHours(item, rngs) ? '<span class="ev-out">Fuera de horario</span>' : ""}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}${team && filter == null ? `<span class="ev-st">${esc(laneOf(ME(), item) == null ? "Todo el negocio" : staffName(ME(), laneOf(ME(), item)))}</span>` : ""}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
+      <span class="ev-t">${ic(KIND_IC[kindClass(item)])}${item.time}${outOfHours(item, rngs) ? '<span class="ev-out">Fuera de horario</span>' : ""}${item.hold ? '<span class="ev-out ev-pay">En pago</span>' : ""}</span><span class="ev-n">${esc(item.cliente || "Bloqueado")}${team && filter == null ? `<span class="ev-st">${esc(laneOf(ME(), item) == null ? "Todo el negocio" : staffName(ME(), laneOf(ME(), item)))}</span>` : ""}</span>${item.type === "block" ? "" : `<span class="ev-s">${esc(item.svc)}</span>`}
       <span class="ev-ic">${item.att ? "✓" : ""}${item.late ? ic("horarios") : ""}${item.status === "done" ? ic("ok") : ""}${item.status === "noshow" ? "✕" : ""}${item.disc ? "%" : ""}</span></button>`;
     })
     .join("");
