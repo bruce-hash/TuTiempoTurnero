@@ -21,7 +21,10 @@ const ERRS = {
   cannot_cancel: "Ese turno ya no se puede cancelar.",
   already_registered: "Ya tenés un perfil de profesional.",
   bad_dni: "El DNI tiene que tener 7 u 8 números, sin puntos.",
+  // D65 (S11): el nombre del negocio no puede incluir estas palabras (la lista vive en la base)
+  name_not_allowed: "Ese nombre no se puede usar: no puede incluir «TuTiempo», «Mercado Pago» ni «soporte».",
   dni_taken: "Ese DNI ya está registrado en otro negocio de TuTiempo. Si es tuyo, escribinos.",
+  dni_too_many: "Probaste varios DNI hoy. Probá de nuevo mañana o escribinos.",
   dni_locked: "Tu DNI ya está verificado: para cambiarlo, escribinos.",
   dni_missing: "Falta el número de DNI: el profesional lo carga en su panel, en Perfil.",
   dni_photos_missing: "Faltan las fotos del DNI (frente y dorso): el profesional las sube en su panel, en Perfil.",
@@ -116,6 +119,11 @@ const ERRS = {
   fixed_expense: "Ese gasto es fijo: cambialo desde «Gastos fijos».",
   // F1 · Empleados (D68)
   staff_has_bookings: "Tiene turnos por delante: primero pasalos a otra persona del equipo o cancelalos.",
+  // 3d (D49): cuentas de Mercado Pago de los integrantes
+  staff_has_paid_bookings: "Tiene turnos pagados por delante cobrados en su cuenta de Mercado Pago: primero cancelalos (se devuelven desde su cuenta).",
+  account_has_paid_bookings: "Hay turnos pagados por delante cobrados en esa cuenta: no se puede desconectar hasta que pasen o se cancelen.",
+  secondary_off: "Por ahora, todas las señas se cobran en tu cuenta de Mercado Pago.",
+  staff_is_owner: "Tus turnos se cobran en tu cuenta de Mercado Pago.",
   last_staff: "Tiene que quedar al menos una persona que atienda.",
   service_without_staff: "Cada servicio tiene que quedar con al menos una persona que lo haga.",
   name_taken: "Ya hay alguien del equipo con ese nombre. Agregale la inicial del apellido.",
@@ -129,6 +137,14 @@ const ERRS = {
   outside_hours: "Ese horario queda fuera del horario de esa persona.",
   not_reassignable: "Ese turno ya no se puede pasar a otra persona.",
   bad_staff: "Esa persona no es de tu equipo.",
+  // F3 (D71): reservas sin cuenta (guest_limit no dice por qué: tope o email de una cuenta de negocio)
+  guests_off: "Por ahora no se puede reservar sin cuenta acá. Ingresá o creá una cuenta para reservar.",
+  guest_limit: "No pudimos tomar esta reserva sin cuenta. Ingresá o creá una cuenta para reservar.",
+  guest_needs_deposit: "Este servicio no se puede reservar sin cuenta. Ingresá o creá una cuenta.",
+  bad_guest_name: "Escribí tu nombre y tu apellido.",
+  bad_guest_phone: "Revisá el celular: con la característica, sin el 0 ni el 15.",
+  bad_guest_email: "Revisá el email.",
+  has_bookings: "Primero cancelá los turnos que tenés por delante.",
 };
 export function errMsg(err) {
   const text = (err && (err.message || err.error_description || err.msg)) || String(err || "");

@@ -160,6 +160,8 @@ async function normalizar(page) {
     document.querySelectorAll("#app #fSite").forEach((form) => form.remove());
     // Bloque D (D26, cambio a propósito): la pestaña Comisión suma "Verificación" (Exigir DNI para aprobar prestadores)
     document.querySelectorAll("#app [data-act=admReqDni]").forEach((toggle) => toggle.closest(".panel").remove());
+    // F3 (D71, cambio a propósito): la pestaña Comisión suma "Reservas sin cuenta" (apagadas); lo nuevo lo prueba e2e.js
+    document.querySelectorAll("#app [data-act=admGuests]").forEach((toggle) => toggle.closest(".panel")?.remove());
     // los avisos flotantes (toast, notif) duran unos segundos: según lo rápido que vaya la máquina, el del paso anterior
     // todavía se ve o ya no. No son parte de la pantalla: se esconden en las dos versiones
     // (además display:none: en la versión de referencia el CSS de .notif le gana a hidden y la pastilla vacía se veía siempre)
@@ -324,6 +326,10 @@ async function normalizar(page) {
     });
     // V5 resto (C29, cambio a propósito): la pestaña Comisión suma «Sellos» (las tarjetas para toda la plataforma)
     document.querySelectorAll("#app [data-act=admStamps]").forEach((toggle) => toggle.closest(".panel").remove());
+    // D62 (S04) y 3d (D58), cambios a propósito: Comisión suma «Reservas sin pagar de cuentas nuevas» y «Equipos» (el
+    // Mercado Pago de cada integrante). Lo nuevo lo prueba e2e.js
+    document.querySelectorAll("#app #fNewHolds").forEach((form) => form.remove());
+    document.querySelectorAll("#app [data-act=admSecondary]").forEach((toggle) => toggle.closest(".panel").remove());
     // V6 resto (C44, cambio a propósito): «Clientes» del Resumen cuenta solo cuentas de cliente y lo dice
     document.querySelectorAll("#app .kpis.adm .kpi").forEach((kpi) => {
       if (kpi.querySelector("span")?.textContent.trim() === "Clientes") kpi.querySelectorAll("b, small").forEach((el) => { el.textContent = "CLIENTES"; });

@@ -71,6 +71,9 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     (8/11: «Quiero reservar turnos» / «Tengo un negocio», `S.login.kind` y la acción `authKind` en `src/actions/crear-cuenta.js`;
     «Tengo un negocio» = la acción pendiente `negocio`). Cambiar contraseña:
     la actual con `sbScratch()` (no toca la sesión) y el código de `reauthenticate()` como `nonce`.
+    D64 (S09): un link de los emails (`?token_hash=`) con una sesión abierta de otra cuenta se comprueba con `sbScratch()` y
+    la app pregunta antes de cambiar (`S.linkAsk`, `src/lib/link-ingreso.js`; acciones `linkKeep`/`linkSwitch` en `src/actions/cuentas.js`);
+    después de entrar con un link, «Entraste como <email>».
   - V3b (C22): `src/lib/agenda-al-dia.js` vuelve a pedir los turnos de la Agenda cada 30 s y al volver a la pestaña (sin
     Realtime) y solo dibuja si cambió algo; no toca la pantalla con un guardado pendiente, un formulario abierto o alguien escribiendo.
   - 12/11: `src/lib/dibujar.js` (`drawSoon`): todo redibujo que llega solo (Agenda, avisos, volver a la app) espera a que
@@ -147,6 +150,34 @@ Bruno es el responsable técnico: vos generás el código, él lo dirige, revisa
     «ahora es con …» lleva a «Ver turno» y `{profesional}` en los mensajes. /privacidad suma «Personas que atienden en cada
     negocio» (D68 (15), a revisar con el abogado: `docs/11-legales.md`); al borrarse el negocio, los nombres se borran
     (`provider_teardown`).
+  - 3d (D49, D55, D57, D58, D70): cuentas secundarias de Mercado Pago, **apagadas** (`app_settings.secondary_accounts_on`,
+    admin → Comisión → «Mercado Pago de cada integrante»). `mp_accounts.is_primary` (una principal activa por negocio,
+    `mp_accounts_one_active`) y `mp_assignments` (de qué integrante es cada secundaria; nunca `mp_accounts.staff_id`). La dueña
+    pide el link en Equipo (`mp-oauth` con `{staff}`, vale 24 h; vuelta `?mp_connected=1&mp_staff=1`), el integrante autoriza
+    (`mp_connect_staff`) y la dueña confirma (`mp_confirm`) o desconecta (`mp_staff_disconnect`, no con turnos pagados a futuro:
+    `account_has_paid_bookings`; la baja del integrante, `staff_has_paid_bookings`). `charge_account_for` da la secundaria
+    confirmada del integrante que atiende o null (la principal; aviso `mp_staff` una vez por mes, D57). Todo lo que esperaba
+    «la cuenta activa» mira la principal (`and is_primary`). `checkout_open` y `_shared/preferencia.ts`: una sola cuenta por
+    cobro y la del turno, sin respaldo hacia otra; la clave de idempotencia incluye la cuenta (R-C1). `confirm_payment_core`:
+    `account_mismatch` si cobró otra cuenta del negocio. Vista en `src/views/prestador/equipo.js` (`staffMpOn`, `staffMp`) y la
+    cuenta que cobró en el detalle del turno (`chargeLine` en `agenda.js`). Pruebas en `test_empleados.py` y `funciones.ts`.
+  - F3 etapa 1, base (D51, D71): reservas sin cuenta, **apagadas** (`app_settings.guests_on`, `admin_set_guests`; por negocio
+    `provider_settings.guests_ok`, prendido). Un turno de invitado es de la app (`source 'app'`, `client_id` null, `guest_id` →
+    `booking_guests`; `client_name`/`client_phone` llevan sus datos). Reserva solo desde la Edge Function `guest-booking`
+    (`guest_book`, service_role: seña obligatoria, sin sellos ni series, topes con candado por email/celular y por negocio
+    3 + 1 por integrante, máx. 8; una cuenta de negocio da `guest_limit`; idempotente por `request_id`) y el mismo cobro
+    (`_shared/preferencia.ts`). El invitado entra con un enlace (`guest_links`, solo el sha256; el del navegador lo da
+    `guest_book`, el del email `email-send` con el HMAC de la fila y `GUEST_LINK_KEY`, `guest_email_link`): `guest_reservation`,
+    `guest_cancel` (con constancia), `guest_forget`. Avisos solo por email y de una reserva pagada (conf, r24, reassign, cancel;
+    `client_messages`/`email_outbox` con `guest_id`). Se anonimiza a los 180 días (`guests_purge` en `daily_cleanup`). Si después
+    crea una cuenta con el mismo email no adopta las fichas (`link_client`). Pruebas en `test_invitados.py` y `funciones.ts`.
+    Frontend (F3b): `src/lib/invitados.js` (`guestsOn`, `guestAllowed(prov, svc, conf)`, `guestError`, el enlace en
+    localStorage `tt_guest`), «Reservar sin cuenta» en la ventana de ingreso con un horario elegido (`guestStart`), la
+    confirmación con «Tus datos» (`S.guest`, `?sin-cuenta=1`; sin series ni sellos) y `src/actions/invitados.js`
+    (`guestBook`: en vivo `guest-booking`, en la demo `store.GUESTS`). `/turnos#<token>` (`src/views/cliente/invitado.js`;
+    el token se saca de la dirección): pagar la seña, cancelar, borrar los datos. «Ver mi reserva» en la vuelta de Mercado
+    Pago (`pago.js`). Interruptores: admin → Comisión → «Reservas sin cuenta» y Perfil del negocio (`conf.guests`); en la
+    Agenda, «Reservó por TuTiempo, sin cuenta». Los textos legales de invitados solo se ven con las reservas prendidas.
   - D44 (Balance del admin): gastos de TuTiempo fijos (`admin_fixed_expenses`, filas por mes en `admin_expenses` con
     `fixed_id`/`fixed_month`, `admin_fixed_sync` al abrir el balance y al cerrar; `admin_fixed_save`/`_stop` solo desde el
     mes actual) y variables (`admin_expenses` sin `fixed_id`, `admin_update_expense`); resultado = comisiones − fijos −

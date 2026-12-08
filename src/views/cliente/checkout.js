@@ -12,6 +12,19 @@ import { S } from "../../state.js";
 import { myStamps, stampGoal } from "../../ui/sellos.js";
 import { ic } from "../../ui/iconos.js";
 
+// F3 (D71): sin cuenta, los datos del invitado (todos obligatorios: con el email le llegan la confirmación y el enlace)
+function guestBox() {
+  const data = S.guestData || {};
+  const field = (id, label, attrs, value, hint) =>
+    `<div class="f"><label for="${id}">${label}</label><input id="${id}" ${attrs} value="${esc(value || "")}">${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+  return `<div class="panel guestbox"><p class="lbl">Tus datos</p>
+   <p class="note" style="text-align:left;margin:0 0 8px">Reservás sin cuenta. ¿Tenés una? <button type="button" class="lnk" data-act="guestLogin">Ingresá</button></p>
+   ${field("gFirst", "Nombre", 'autocomplete="given-name" maxlength="40"', data.first)}${field("gLast", "Apellido", 'autocomplete="family-name" maxlength="40"', data.last)}
+   ${field("gPhone", "Celular", 'type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="2284 123456"', data.phone, "Lo ve solo el negocio, para avisarte si cambia algo.")}
+   ${field("gEmail", "Email", 'type="email" inputmode="email" autocomplete="email" maxlength="254"', data.email, "Te mandamos la confirmación y el enlace para ver o cancelar tu reserva.")}
+   <p class="note" style="text-align:left;margin:4px 0 0">Al reservar aceptás los <u class="lnk" role="link" tabindex="0" data-go="terminos" style="cursor:pointer">términos y condiciones</u> y la <u class="lnk" role="link" tabindex="0" data-go="privacidad" style="cursor:pointer">política de privacidad</u>.</p></div>`;
+}
+
 // 13/11: la seña siempre va con Mercado Pago (D06); «Efectivo» y «Mercado Pago» de abajo son para el resto, en el local.
 // Antes decía «¿Cómo pagás el resto?» y «Efectivo» a secas: parecía que se podía pagar todo en efectivo.
 // confirmación y pago de la reserva: repetición (serie de 3 turnos más), forma de pago (Mercado Pago, efectivo
@@ -51,7 +64,12 @@ export function vCheckoutTurno() {
     return '<div class="narrow" style="margin-top:24px"><div class="panel" style="text-align:center"><b>Ese servicio ya no está disponible.</b><button class="btn btn-pri btn-block" style="margin-top:12px" data-go="home">Volver</button></div></div>';
   }
   const conf = cfg(prov.id);
-  const goal = svc ? stampGoal(prov.id, svc) : 0;
+  // F3 (D71): sin cuenta, sin sellos ni series
+  const guest = !!S.guest && !S.user;
+  if (guest) {
+    S.rep = 0;
+  }
+  const goal = svc && !guest ? stampGoal(prov.id, svc) : 0;
   const canRedeem = !!goal && !S.reprog && !!(myStamps(prov.id, svc) >= goal);
   // D22: si el prestador no puede cobrar señas, el único turno posible es el canje del premio
   const rewardOnly = prov.canCharge === false;
@@ -164,8 +182,9 @@ export function vCheckoutTurno() {
     <div><b>${esc(svc[0])}</b>${adds.length ? `<div class="hint">+ ${adds.map((addon) => esc(addon[0])).join(" · ")}</div>` : ""}<div class="hint">${dur} min · ${esc(prov.name)}</div>${withWhom(prov, svc)}<div class="hint">${ic("ubicacion")} ${esc(prov.addr)}</div></div></div>
    ${PREP(prov, svc) ? `<div class="panel prepbox"><b>Antes de venir</b><p>${esc(PREP(prov, svc))}</p></div>` : ""}
    ${intakeBox(prov, cat)}
+   ${guest ? guestBox() : ""}
    ${
-     S.payM === "reward"
+     S.payM === "reward" || guest
        ? ""
        : `<div class="panel"><p class="lbl">¿Lo hacés seguido?</p>
      <div class="seg3" role="group" aria-label="Repetir turno">${rubro.reps

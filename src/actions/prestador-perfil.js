@@ -24,6 +24,14 @@ registerClick("cashToggle", (ev, el, act) => {
   render();
   return;
 });
+// F3 (D71): reservas sin cuenta en este negocio (solo se ve con las de TuTiempo prendidas)
+registerClick("guestsToggle", (ev, el, act) => {
+  const conf = cfg(ME());
+  conf.guests = conf.guests === false;
+  api.m.saveSettings(conf);
+  toast(conf.guests ? "Listo: te pueden reservar sin cuenta." : "Listo: para reservarte hay que tener cuenta.");
+  render();
+});
 // 9/11: el plazo de acreditación de Mercado Pago, en Perfil → Cobros con Mercado Pago, se guarda al tocarlo
 registerChange(
   MP_TERMS.map(([value]) => "pterm-" + value),

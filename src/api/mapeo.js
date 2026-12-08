@@ -52,6 +52,8 @@ export function cfgFromDb(st, hours) {
   };
   conf.buffer = st.buffer_min || 0;
   conf.cash = st.cash_ok !== false;
+  // F3 (D71): reservas sin cuenta en este negocio (prendidas por defecto; valen si TuTiempo las prendió)
+  conf.guests = st.guests_ok !== false;
   conf.stamps = {
     on: !!st.stamps_on,
     goals: {},
@@ -87,6 +89,7 @@ export function cfgToDb(pid, conf) {
     happy_to: conf.happy.to,
     buffer_min: conf.buffer || 0,
     cash_ok: conf.cash !== false,
+    guests_ok: conf.guests !== false,
     stamps_on: !!conf.stamps && !!conf.stamps.on,
   };
   const hours = [];

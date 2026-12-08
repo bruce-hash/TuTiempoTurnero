@@ -703,6 +703,28 @@ async function turnoConMargen(p) {
       await pg.click(".agstaff button:has-text('Todos')"); await wait(200);
       await pg.click("[data-btab=perfil]"); await pg.click("[data-act=toEquipo]"); await pg.waitForSelector(".eqscreen");
     }
+    // 3d (D49, D58): apagadas, nada de Mercado Pago por integrante; prendidas, el link, confirmar y desconectar
+    ok("3d: con las cuentas de los integrantes apagadas, Equipo no muestra Mercado Pago", (await pg.locator("[data-act=eqMp]").count()) === 0);
+    await q("update app_settings set secondary_accounts_on = true");
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
+    ok("3d: prendidas, Lucía tiene «Mercado Pago» y cobra en la cuenta de la dueña (la titular no)",
+       (await pg.locator(".eqrow:has-text('Lucía') [data-act=eqMp]").count()) === 1 && (await pg.locator(".eqrow:has(.eqyou) [data-act=eqMp]").count()) === 0
+       && (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Cobra en tu Mercado Pago"));
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqMp]"); await pg.click("[data-act=eqMpLink]");
+    await pg.waitForSelector("#eqMpUrl");
+    ok("3d: el link para Lucía (lo abre ella en su celular)", (await pg.inputValue("#eqMpUrl")).includes("mp_staff=1"));
+    ok("3d: Lucía conectó su cuenta: queda sin confirmar, a su nombre", await until(`select a.confirmed_at, a.is_primary from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].confirmed_at === null && r[0].is_primary === false));
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
+    ok("3d: la dueña ve que falta confirmarla", (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Falta que confirmes"));
+    await pg.click(".eqrow:has-text('Lucía') [data-act=eqMp]"); await pg.click("[data-act=eqMpOk]");
+    ok("3d: confirmar → en la base y en pantalla, Lucía cobra en su cuenta",
+       await until(`select a.confirmed_at from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].confirmed_at !== null)
+       && (await pg.locator(".eqrow:has-text('Lucía') .hint").innerText()).includes("Cobra en su Mercado Pago"));
+    await pg.click("[data-act=eqMpOff]");
+    ok("3d: desconectarla (sin turnos pagados en su cuenta) → vuelve a cobrar en la cuenta de la dueña",
+       await until(`select a.status from mp_accounts a join mp_assignments m on m.mp_account_id = a.id join provider_staff s on s.id = m.staff_id where s.provider_id = $1 and s.name = 'Lucía'`, [pidS], (r) => r.length === 1 && r[0].status === "refunds_only"));
+    await q("update app_settings set secondary_accounts_on = false");
+    await pg.goto(BASE + "/panel/perfil?ver=equipo"); await pg.waitForSelector(".eqscreen"); await wait(300);
     // dar de baja a Lucía (no tiene turnos) y volver a dejar el nombre del negocio a la titular
     await pg.click(".eqrow:has-text('Lucía') [data-act=eqOff]"); await pg.click("[data-act=eqOffOk]");
     ok("F1: dar de baja a Lucía", await until(`select active from provider_staff where provider_id = $1 and name = 'Lucía'`, [pidS], (r) => r[0] && r[0].active === false));
@@ -1683,7 +1705,7 @@ async function turnoConMargen(p) {
   await db.query("select mp_webhook_ok(p.id, 'principal') from providers p where p.name like 'Sofía%'");
   await pg.evaluate(() => { S.admRev = null; render() }); await pg.waitForFunction(() => !/no están llegando bien/.test(document.body.innerText), null, { timeout: 8000 }).catch(() => {}); await wait(300);
   ok("H06: cuando un aviso vuelve a validar, el aviso de Para revisar se va solo", !/no están llegando bien/.test(await txt()));
-  await db.query("delete from mp_webhook_events where mp_payment_id = '1999000111'"); await db.query("delete from mp_webhook_status");
+  await db.query("delete from mp_webhook_events where mp_payment_id = '1999000111' or (mp_payment_id is null and reason = 'bad_signature')"); await db.query("delete from mp_webhook_status");
   // 7/11: un pago recuperado sin aviso (informativo) no prende "no están llegando bien" y, una vez visto, en la visita
   // siguiente ya no está
   await db.query("select mp_webhook_event('1999000222', p.id, null, 'recovered', 'pago aprobado sin aviso: lo encontró la consulta automática') from providers p where p.name like 'Sofía%'");
@@ -1693,6 +1715,12 @@ async function turnoConMargen(p) {
   await pg.reload(); await pg.waitForFunction(() => /Comisión de TuTiempo este mes/.test(document.body.innerText), null, { timeout: 10000 }).catch(() => {}); await wait(1200);
   ok("7/11: …y en la visita siguiente ya no aparece (se borra una vez leído)", /Comisión de TuTiempo este mes/.test(await txt()) && !/1999000222/.test(await pg.evaluate(() => document.body.textContent)), new URL(pg.url()).pathname);
   await db.query("delete from mp_webhook_events where mp_payment_id = '1999000222'");
+  // D65 (S11): el cambio de nombre de un profesional aprobado le llega al admin en los avisos
+  await db.query("update providers set name = name || ' Nuevo' where name like 'Sofía%' and status = 'active'");
+  await pg.reload(); await pg.waitForFunction(() => /cambió su nombre/.test(document.body.innerText), null, { timeout: 10000 }).catch(() => {}); await wait(300);
+  ok("D65: el admin ve el cambio de nombre de un profesional aprobado (antes y ahora)", /cambió su nombre: antes «Sofía[^»]*», ahora «Sofía[^»]* Nuevo»/.test(await txt()));
+  await db.query("update providers set name = regexp_replace(name, ' Nuevo$', '') where name like 'Sofía%'");
+  await db.query("delete from provider_name_changes");
   await pg.evaluate(() => { S.admRev = null; render() }); await wait(600);
   // C41/C42 (V6): los activos sin Mercado Pago, en negrita y con "Ver quiénes"; el filtro y "Avisarle"
   {
@@ -2060,8 +2088,27 @@ async function turnoConMargen(p) {
   await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
   ok("C29: el admin apaga las tarjetas de sellos", (await q("select stamps_on from app_settings"))[0].stamps_on === false && (await p3.getAttribute("[data-act=admStamps]", "aria-pressed")) === "false"
      && /no se ven en ningún lado y no se suman sellos/.test(await p3.locator("#app").innerText()));
-  await p3.click("[data-act=admStamps]"); await p3.waitForTimeout(1200);
-  ok("C29: …y las vuelve a encender", (await q("select stamps_on from app_settings"))[0].stamps_on === true);
+  // espera a que el interruptor vuelva a estar habilitado (termina el guardado anterior) y a la base
+  await p3.waitForSelector("[data-act=admStamps]:not([disabled])"); await p3.click("[data-act=admStamps]");
+  ok("C29: …y las vuelve a encender", await until("select stamps_on from app_settings", [], (rows) => rows[0].stamps_on === true));
+  // ---------- D62 (S04): tope de reservas sin pagar de cuentas nuevas, desde Comisión ----------
+  // la carga del panel del admin vuelve a dibujar la pantalla: se espera a que termine antes de escribir (en el CI, más
+  // lento, llegaba después de llenar los campos y los volvía a 3 y 7)
+  await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("#fNewHolds"); await p3.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+  ok("D62: el admin ve el tope (3 reservas, cuentas de menos de 7 días)", (await p3.inputValue("#nhMax")) === "3" && (await p3.inputValue("#nhDays")) === "7");
+  // 600 ms: un segundo envío del mismo formulario antes de 450 ms se toma como doble toque y se ignora (formularios.js)
+  await p3.fill("#nhMax", "0"); await p3.click("#fNewHolds [type=submit]"); await p3.waitForTimeout(600);
+  ok("D62: un tope fuera de rango no se guarda", /de 1 a 50/.test(await p3.locator("#nherr").innerText()) && (await q("select new_holds_max from app_settings"))[0].new_holds_max === 3);
+  await p3.fill("#nhMax", "4"); await p3.fill("#nhDays", "10");
+  const nhIn = [await p3.inputValue("#nhMax"), await p3.inputValue("#nhDays")].join("/");
+  const nhResp = p3.waitForResponse((r) => r.url().includes("/rpc/admin_set_new_holds"), { timeout: 8000 }).catch(() => null);
+  await p3.click("#fNewHolds [type=submit]");
+  const nhR = await nhResp;
+  const nhInfo = nhR ? `${nhR.status()} ${(await nhR.text().catch(() => "")).slice(0, 200)}` : "sin pedido";
+  const nhOk = await until("select new_holds_max, new_account_days from app_settings", [], (rows) => rows[0].new_holds_max === 4 && rows[0].new_account_days === 10);
+  const nh = (await q("select new_holds_max, new_account_days from app_settings"))[0];
+  ok("D62: el admin lo cambia", nhOk, `${JSON.stringify(nh)} · campos ${nhIn} · ${nhInfo} · ${await p3.locator("#nherr").innerText().catch(() => "")}`);
+  await q("update app_settings set new_holds_max = 3, new_account_days = 7");
   // ---------- Bloque D (D26): "Exigir DNI para aprobar prestadores" apagada desde Comisión ----------
   await p3.goto(BASE + "/admin/comision"); await p3.waitForSelector("[data-act=admReqDni]");
   ok("D26: la opción está activada", (await p3.getAttribute("[data-act=admReqDni]", "aria-pressed")) === "true");
@@ -2146,7 +2193,8 @@ async function turnoConMargen(p) {
   await ctx6.close();
   // ---------- D33: una cuenta es de cliente o de negocio ----------
   const ctx8 = await b.newContext({ viewport: { width: 1366, height: 900 } }); const p8 = await ctx8.newPage(); p8.on("pageerror", (e) => errs.push(e.message));
-  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin");
+  // como en los otros ingresos: el arranque vuelve a dibujar la pantalla (y borra lo escrito) hasta que terminan sus pedidos
+  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin"); await p8.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await p8.fill("#ai_e", "sofia@test.ar"); await p8.fill("#ai_p", "prestador123"); await p8.click("#fLogin button[type=submit]"); await p8.waitForSelector(".bhead", { timeout: 8000 }).catch(() => {}); await p8.waitForTimeout(400);
   ok("C13: desde /ingresar, el prestador entra a su Agenda", new URL(p8.url()).pathname === "/panel/agenda", p8.url() + " " + (await p8.locator("#app").innerText().catch(() => "")).slice(0, 300));
   await p8.click("nav .acct-btn"); await p8.waitForSelector("#acctMenu:not([hidden])");
@@ -2525,6 +2573,10 @@ async function turnoConMargen(p) {
         values ($1,$2,$3,'Corte','manual','confirmed',($4||' '||$5)::timestamp at time zone 'America/Argentina/Buenos_Aires',($4||' '||$5)::timestamp at time zone 'America/Argentina/Buenos_Aires' + interval '40 minutes',5000)`,
         [sofiP, sv6.id, n, dia6, ["10:00", "11:00", "12:00", "13:00"][i]]);
     }
+    // D62: una reserva esperando el pago de la seña se ve «En pago» en la Agenda
+    await q(`insert into bookings (provider_id, service_id, client_id, client_name, service_name, source, status, starts_at, ends_at, price, hold_expires_at)
+      values ($1,$2,(select id from auth.users where email='ana@test.ar'),'Toque Pago','Corte','app','hold',($3||' 14:00')::timestamp at time zone 'America/Argentina/Buenos_Aires',
+              ($3||' 14:00')::timestamp at time zone 'America/Argentina/Buenos_Aires' + interval '40 minutes',5000, now() + interval '30 minutes')`, [sofiP, sv6.id, dia6]);
     for (const [label, opts] of [["celular", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }], ["compu", { viewport: { width: 1366, height: 860 } }]]) {
       const ctx = await b.newContext(opts); const p6 = await ctx.newPage(); p6.on("pageerror", (e) => errs.push(e.message));
       await p6.goto(BASE + "/ingresar"); await p6.waitForSelector("#ai_e");
@@ -2539,6 +2591,7 @@ async function turnoConMargen(p) {
         if (await abierto(nombres[ids.indexOf(id)])) bien++;
       }
       ok(`10/11: ${label}: tocar 6 turnos seguidos (también uno ya abierto) abre cada detalle a la primera`, bien === 6, `${bien}/6`);
+      if (label === "celular") ok("D62: la reserva esperando la seña se ve «En pago» en la Agenda", /En pago/.test(await p6.locator(".ev", { hasText: "Toque Pago" }).innerText().catch(() => "")));
       // la Agenda se pone al día (llega un turno nuevo) justo entre que el dedo baja y sube
       // la pantalla quieta (el toque anterior la llevó hasta el detalle) y el turno a la vista, antes de apoyar el dedo
       // al centro de la ventana: con scrollIntoViewIfNeeded podía quedar en el borde de arriba, debajo de la cabecera fija
@@ -2606,6 +2659,44 @@ async function turnoConMargen(p) {
       await ctx.close();
       for (const body of ["Aviso uno", "Aviso dos"]) await q("insert into client_messages (provider_id, user_id, body) values ($1,$2,$3)", [cpid, cid, body]);
     }
+  }
+  // F3 (D71): reserva sin cuenta, de punta a punta (apagada por defecto: se prende acá y se apaga al final)
+  {
+    const sp = (await q("select id, slug from providers where name like 'Sofía%'"))[0];
+    await q("update app_settings set guests_on = true");
+    const ctx = await b.newContext({ viewport: { width: 400, height: 900 } }); const pgg = await ctx.newPage(); pgg.on("pageerror", (e) => errs.push(e.message));
+    await pgg.goto(BASE + "/" + sp.slug); await pgg.waitForSelector(".wd[data-day]");
+    await pgg.waitForFunction(() => window.S && S.guestsOn === true, null, { timeout: 8000 }).catch(() => {});
+    await turnoConMargen(pgg);
+    await pgg.click("[data-act=reservarT]"); await pgg.waitForSelector(".authmodal", { timeout: 8000 }).catch(() => {});
+    ok("F3: con las reservas sin cuenta prendidas, la ventana de ingreso ofrece «Reservar sin cuenta»", await pgg.isVisible(".authmodal [data-act=guestStart]"));
+    await pgg.click("[data-act=guestStart]"); await pgg.waitForSelector("#gFirst", { timeout: 8000 }).catch(() => {});
+    ok("F3: la confirmación pide los datos, sin repetir el turno, con sin-cuenta=1 en la dirección", /sin-cuenta=1/.test(pgg.url()) && (await pgg.locator("[data-rep]").count()) === 0 && await pgg.isVisible("#gEmail"));
+    await pgg.click("#fTurno button[type=submit]"); await pgg.waitForTimeout(600);
+    ok("F3: sin datos no reserva y pide el nombre", /Escribí tu nombre/.test(await pgg.locator("#terr").innerText()) && (await q("select count(*)::int c from booking_guests"))[0].c === 0);
+    await pgg.fill("#gFirst", "Lucía"); await pgg.fill("#gLast", "Gómez"); await pgg.fill("#gPhone", "2284 555 111"); await pgg.fill("#gEmail", "lucia@invitada.test");
+    await Promise.all([pgg.waitForURL(/mp=success/, { timeout: 10000 }).catch(() => {}), pgg.click("#fTurno button[type=submit]")]);
+    const gq = "select b.id, b.status, b.client_id, b.client_name, b.client_phone from bookings b join booking_guests g on g.id = b.guest_id where g.email = 'lucia@invitada.test'";
+    const gb = (await q(gq))[0];
+    ok("F3: pagó la seña y el turno queda confirmado a su nombre, sin cuenta", !!gb && gb.status === "confirmed" && gb.client_id === null && gb.client_name === "Lucía Gómez" && gb.client_phone === "2284555111", JSON.stringify(gb));
+    await pgg.waitForSelector("[data-act=guestOpen]", { timeout: 10000 }).catch(() => {});
+    ok("F3: la vuelta de Mercado Pago ofrece «Ver mi reserva»", await pgg.isVisible("[data-act=guestOpen]"));
+    await pgg.click("[data-act=guestOpen]"); await pgg.waitForSelector(".guest", { timeout: 8000 }).catch(() => {});
+    const gt = await pgg.locator("#app").innerText();
+    ok("F3: /turnos muestra la reserva, con el email tapado", new URL(pgg.url()).pathname === "/turnos" && /Hola, Lucía/.test(gt) && gt.includes("l•••@invitada.test") && /Confirmado/.test(gt) && !gt.includes("lucia@"), gt.slice(0, 300));
+    await pgg.click("[data-act=guestCancelAsk]"); await pgg.click("[data-act=guestCancelYes]");
+    const cancelled = await until(gq, [], (rows) => rows[0] && rows[0].status === "cancelled_client");
+    ok("F3: cancela desde el enlace y le queda la constancia", cancelled
+       && (await q("select count(*)::int c from client_messages where guest_id is not null and kind = 'cancel' and ref = $1", [String(gb.id)]))[0].c === 1);
+    await pgg.waitForSelector("[data-act=guestForgetAsk]:not([disabled])", { timeout: 8000 }).catch(() => {});
+    await pgg.click("[data-act=guestForgetAsk]"); await pgg.click("[data-act=guestForgetYes]");
+    const gone = await until("select client_name from bookings where id = $1", [gb.id], (rows) => rows[0].client_name === "Cliente eliminado");
+    await pgg.waitForTimeout(400);
+    ok("F3: borra sus datos: en la agenda queda «Cliente eliminado» y la pantalla lo confirma", gone && /Borramos tus datos/.test(await pgg.locator("#app").innerText()));
+    await pgg.goto(BASE + "/turnos#" + "0".repeat(64)); await pgg.waitForTimeout(1200);
+    ok("F3: un enlace que no anda lo dice (y no queda en la dirección)", /Este enlace ya no anda/.test(await pgg.locator("#app").innerText()) && !pgg.url().includes("#"));
+    await ctx.close();
+    await q("update app_settings set guests_on = false");
   }
   ok("sin errores de JavaScript", errs.length === 0); if (errs.length) console.log(errs.slice(0, 5), bad);
   ok("sin bloqueos de la CSP", csp.length === 0); if (csp.length) console.log(csp.slice(0, 3));

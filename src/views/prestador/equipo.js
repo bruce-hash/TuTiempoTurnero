@@ -2,6 +2,7 @@
 // nombre, servicios que hace cada una, su horario (el del negocio o uno propio), «No atiendo» / dar de baja y volver a
 // activar. La primera vez que se suma alguien, «¿Vos también atendés?» (D68 (9)) con el nombre de la dueña o el dueño.
 // Nada de esto cancela ni mueve turnos: si alguien tiene turnos por delante, se muestran para que se resuelvan antes.
+import { LIVE } from "../../config.js";
 import { esc } from "../../lib/dom.js";
 import { TODAY, dayLabel } from "../../lib/fechas.js";
 import { ME, pr } from "../../lib/prestadores.js";
@@ -31,14 +32,58 @@ function svcsLine(prov, st) {
   }
   return mine.map((svc) => svc[0]).join(", ");
 }
+// 3d (D49): la cuenta de Mercado Pago de cada integrante (no la de la titular, que cobra en la principal). Solo en vivo y
+// con las cuentas de los integrantes prendidas (D58); S.mpSt sale de my_mp_status (staff_accounts: la última de cada uno)
+export const staffMpOn = () => LIVE && !!(S.mpSt && S.mpSt.secondary_on);
+export const staffMp = (id) => ((S.mpSt && S.mpSt.staff_accounts) || []).find((acc) => acc.staff_id == id) || null;
+function mpLine(st) {
+  const acc = staffMp(st.id);
+  if (!acc || acc.status !== "active") {
+    return "Cobra en tu Mercado Pago";
+  }
+  if (!acc.confirmed) {
+    return "Falta que confirmes su Mercado Pago";
+  }
+  return acc.can_charge ? "Cobra en su Mercado Pago" : "Su Mercado Pago no cobra: cobra en el tuyo";
+}
+// la ficha de la cuenta de un integrante (S.eqMp = su id)
+function mpPanel() {
+  const st = S.eqMp && staffById(ME(), S.eqMp);
+  if (!st || st.def || !staffMpOn()) {
+    return "";
+  }
+  const acc = staffMp(st.id);
+  const name = esc(st.name);
+  const link = S.eqMpLink && S.eqMpLink.id == st.id ? S.eqMpLink.url : "";
+  const linkBox = link
+    ? `<div class="f"><label for="eqMpUrl">Link para ${name}</label><input id="eqMpUrl" value="${esc(link)}" readonly><span class="hint">Vale 24 horas. ${name} lo abre, entra a su Mercado Pago y lo autoriza. Después lo confirmás acá.</span></div>
+       <button type="button" class="btn btn-pri btn-block" data-act="eqMpCopy">Copiar el link</button>`
+    : `<button type="button" class="btn btn-pri btn-block" data-act="eqMpLink" data-id="${st.id}">Crear el link para ${name}</button>`;
+  let body;
+  if (!acc || acc.status !== "active") {
+    const lost = acc && acc.error;
+    body = `<p class="note" style="text-align:left;margin:0 0 8px">${lost ? `Se cortó la conexión con la cuenta de ${name}. ` : ""}Hoy las señas de los turnos con ${name} se cobran en tu cuenta. Para que se cobren en la suya, pasale un link para que conecte su Mercado Pago.</p>${linkBox}`;
+  } else if (!acc.confirmed) {
+    body = `<p class="note" style="text-align:left;margin:0 0 8px">${name} conectó su cuenta de Mercado Pago${acc.account ? ` (n° ${esc(acc.account)})` : ""}. Confirmala solo si es de ${name}: desde ese momento, las señas de sus turnos se cobran ahí. Hasta entonces se cobran en tu cuenta.</p>
+     <div class="eq2"><button type="button" class="btn btn-ghost" data-act="eqMpOff" data-acc="${acc.id}">No es suya</button><button type="button" class="btn btn-pri" data-act="eqMpOk" data-acc="${acc.id}">Confirmar</button></div>`;
+  } else {
+    const paid = +acc.future_paid || 0;
+    body = `<p class="note" style="text-align:left;margin:0 0 8px">${acc.can_charge ? `Las señas de los turnos con ${name} se cobran en su cuenta de Mercado Pago${acc.account ? ` (n° ${esc(acc.account)})` : ""}. Si le pasás un turno suyo a otra persona, lo pagado queda en su cuenta.` : `La cuenta de ${name} no está cobrando: mientras tanto, sus señas se cobran en tu cuenta. Pasale un link nuevo para que la vuelva a conectar.`}</p>
+     ${acc.can_charge ? "" : linkBox}
+     ${paid ? `<p class="note" style="text-align:left;margin:8px 0 0">Tiene ${paid} turno${paid === 1 ? "" : "s"} pagado${paid === 1 ? "" : "s"} por delante en su cuenta: no se puede desconectar hasta que pasen o se cancelen.</p>` : `<button type="button" class="btn btn-ghost btn-block" style="margin-top:8px" data-act="eqMpOff" data-acc="${acc.id}">Desconectar su cuenta</button>`}`;
+  }
+  return `<div class="panel eqmp" role="region" aria-label="Mercado Pago de ${name}"><p class="lbl">${ic("mp")} Mercado Pago de ${name}</p>${body}
+   <button type="button" class="lnk" style="margin-top:8px" data-act="eqMpClose">Cerrar</button></div>`;
+}
 // una persona del equipo
 function memberRow(prov, st) {
   const me = st.def;
   const label = me ? `${esc(st.name)} <span class="eqyou">Vos</span>` : esc(st.name);
   const hours = st.own ? "Horario propio" : "Horario del negocio";
   const off = st.on ? (me ? "No atiendo" : "Dar de baja") : "Vuelve a atender";
-  return `<div class="eqrow${st.on ? "" : " off"}"><div class="eqinfo"><b>${label}</b><span class="hint">${esc(svcsLine(prov, st))} · ${hours}</span></div>
-   <div class="eqbtns">${st.on ? `<button type="button" class="btn btn-ghost btn-sm" data-act="eqEdit" data-id="${st.id}">Editar</button>` : ""}${st.on ? `<button type="button" class="btn btn-ghost btn-sm" data-act="eqOff" data-id="${st.id}">${off}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-act="eqOn" data-id="${st.id}">${off}</button>`}</div></div>`;
+  const mp = st.on && !me && staffMpOn();
+  return `<div class="eqrow${st.on ? "" : " off"}"><div class="eqinfo"><b>${label}</b><span class="hint">${esc(svcsLine(prov, st))} · ${hours}${mp ? ` · ${mpLine(st)}` : ""}</span></div>
+   <div class="eqbtns">${mp ? `<button type="button" class="btn btn-ghost btn-sm" data-act="eqMp" data-id="${st.id}">Mercado Pago</button>` : ""}${st.on ? `<button type="button" class="btn btn-ghost btn-sm" data-act="eqEdit" data-id="${st.id}">Editar</button>` : ""}${st.on ? `<button type="button" class="btn btn-ghost btn-sm" data-act="eqOff" data-id="${st.id}">${off}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-act="eqOn" data-id="${st.id}">${off}</button>`}</div></div>`;
 }
 // los turnos que hay que resolver antes de dar de baja (o de marcar «No atiendo»)
 function futureList(list) {
@@ -148,7 +193,7 @@ export function vBEquipo() {
     ${S.eqEdit || active.length >= STAFF_MAX ? "" : `<button type="button" class="btn btn-ghost btn-block" style="margin-top:10px" data-act="eqAdd">+ Sumar a alguien</button>`}
     ${active.length >= STAFF_MAX ? `<p class="note" style="text-align:left;margin:10px 0 0">El equipo puede tener hasta ${STAFF_MAX} personas que atienden.</p>` : ""}
    </div>
-   ${affectedNote()}${offAsk(prov)}${S.eqEdit ? editor(prov) : ""}
+   ${affectedNote()}${offAsk(prov)}${mpPanel()}${S.eqEdit ? editor(prov) : ""}
    ${inactive.length ? `<div class="panel"><p class="lbl">No atienden</p><div class="eqrows">${inactive.map((st) => memberRow(prov, st)).join("")}</div></div>` : ""}
    ${team ? `<p class="note" style="text-align:left">${ic("agenda")} El precio y la duración de cada servicio son los mismos para todo el equipo. Un servicio nuevo lo hacen todas las personas que atienden; después lo cambiás acá.</p>` : ""}
   </div>`;

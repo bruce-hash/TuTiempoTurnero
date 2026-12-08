@@ -17,7 +17,7 @@ Deno.serve(async (req) => {
 
     const db = admin();
     const rows = must("leer las reservas", await db.from("bookings")
-      .select("id, provider_id, client_id, status, deposit, client_fee, mp_fee, paid_wallet, price, service_name, hold_expires_at")
+      .select("id, provider_id, client_id, status, deposit, client_fee, mp_fee, paid_wallet, price, service_name, hold_expires_at, charge_account_id")
       .in("id", ids));
     const ok = (rows ?? []).filter((b) => b.client_id === user.id && b.status === "hold" && new Date(b.hold_expires_at) > new Date());
     if (ok.length !== ids.length) return json({ error: "hold_expired" }, 409, h);

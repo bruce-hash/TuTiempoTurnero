@@ -9,8 +9,9 @@ import { ME, pr } from "../lib/prestadores.js";
 import { CAT_SLUGS } from "../lib/rubros.js";
 import { isReservedSlug } from "../lib/rutas.js";
 import { pickSvc, selDur } from "../lib/servicios.js";
-import { slotsFor } from "../lib/turnero.js";
+import { cfg, slotsFor } from "../lib/turnero.js";
 import { conQuien } from "../lib/equipo.js";
+import { TOKEN_RE, guestAllowed, saveGuestLink, savedGuestLink } from "../lib/invitados.js";
 import { S } from "../state.js";
 import { P, store } from "../store.js";
 import { svcByKey } from "../ui/sellos.js";
@@ -146,7 +147,12 @@ async function openProfile(pid, parts, params, path) {
 }
 // /<slug>/reservar?servicio=&dia=&hora=: si el horario ya no está libre, vuelve al perfil
 async function openCheckout(pid, params, path) {
-  if (!needUser(path)) {
+  // F3 (D71): ?sin-cuenta=1, la reserva sin cuenta (si TuTiempo y el negocio la permiten; si no, como siempre)
+  let guest = !S.user && params.get("sin-cuenta") === "1";
+  if (guest && LIVE && S.guestsOn == null) {
+    await api.requireDni().catch(() => null);
+  }
+  if (!guest && !needUser(path)) {
     return;
   }
   let prov = pr(pid);
@@ -154,6 +160,14 @@ async function openCheckout(pid, params, path) {
     prov = await api.loadProvider(pid).catch(() => null);
   }
   const svc = prov && svcByKey(prov, params.get("servicio"));
+  if (guest && !guestAllowed(prov, svc, prov && cfg(prov.id))) {
+    guest = false;
+    if (!needUser(path.replace(/[?&]sin-cuenta=1/, ""))) {
+      S.guest = false;
+      return;
+    }
+  }
+  S.guest = guest;
   const day = params.get("dia");
   const time = params.get("hora");
   S.ptab = "svc";
@@ -311,6 +325,27 @@ export async function applyUrl(href) {
         showClient("turnoOk");
       }
       return;
+    }
+    // F3 (D71): la reserva sin cuenta. El token llega en el fragmento (/turnos#<token>): se guarda y se saca de la dirección
+    case "turnos": {
+      if (parts.length !== 1) {
+        return showNotFound(path);
+      }
+      const hash = location.hash.slice(1);
+      if (TOKEN_RE.test(hash)) {
+        saveGuestLink(hash);
+        if (hash !== S.guestTok) {
+          S.guestTok = hash;
+          S.guestRes = null;
+        }
+        history.replaceState(history.state, "", "/turnos");
+      } else if (!S.guestTok) {
+        S.guestTok = savedGuestLink();
+        S.guestRes = null;
+      }
+      S.guestGone = false;
+      S.guestAsk = null;
+      return showClient("guestT");
     }
     case "mis-turnos":
     case "cuenta":

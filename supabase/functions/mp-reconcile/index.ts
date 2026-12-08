@@ -93,7 +93,8 @@ async function check(db: Db, ck: Due): Promise<boolean> {
         await discard(db, payId, ck.provider_id, acc.id, "recovered", "pago aprobado sin aviso: lo encontró la consulta automática");
       }
     }
-    if (answered) break;   // la cuenta que cobra respondió: no hace falta preguntar con las otras
+    // R-Q1: se sigue con las otras cuentas del negocio hasta encontrar el pago (un cobro sin cuenta pudo cobrarlo una vieja)
+    if (any) break;
   }
   const { error } = await db.rpc("checkout_checked", { p_id: ck.id, p_found: any, p_error: answered ? null : lastError });
   if (error) console.error("checkout_checked", error);

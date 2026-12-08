@@ -21,6 +21,7 @@ import "./actions/cuentas.js";
 import "./actions/formularios.js";
 import "./actions/navegacion.js";
 import "./actions/reserva.js";
+import "./actions/invitados.js";
 import "./actions/toques.js";
 // 11/11: las acciones del panel del profesional, del admin y del alta del negocio se cargan con su parte (src/partes.js)
 import { exponerParaPruebas } from "./ganchos-prueba.js";
@@ -32,6 +33,7 @@ import { startAgendaRefresh } from "./lib/agenda-al-dia.js";
 import { startAppRefresh } from "./lib/actualizar.js";
 import { startInboxRefresh } from "./lib/avisos-al-dia.js";
 import { clearPendingPay, resumePendingPay } from "./lib/cobro-pendiente.js";
+import { afterSwitch, applyLink, enteredMsg } from "./lib/link-ingreso.js";
 import { refreshPush } from "./lib/push.js";
 import { unstashPending } from "./lib/pendiente.js";
 import { resumePending } from "./actions/pendiente.js";
@@ -124,26 +126,27 @@ async function boot() {
             : "No pudimos completar el ingreso. Probá de nuevo.",
         );
       }
+      // D64: volvió a abrir la app con la cuenta del link
+      const switched = afterSwitch();
+      if (switched && switched.type === "recovery") {
+        S.recovering = true;
+        S.npMode = "recover";
+      } else if (switched) {
+        toast(enteredMsg(switched.type, switched.email));
+      }
       if (
         tokenHash &&
         /^[A-Za-z0-9_-]{10,200}$/.test(tokenHash) &&
         /^(signup|recovery|email|email_change|invite|magiclink)$/.test(type || "")
       ) {
         try {
-          const res = await sb.auth.verifyOtp({
-            token_hash: tokenHash,
-            type: type,
-          });
-          if (res.error) {
-            throw res.error;
-          }
-          if (type === "recovery") {
+          // D64: con otra cuenta abierta en este dispositivo, primero pregunta (S.linkAsk)
+          const msg = await applyLink(tokenHash, type);
+          if (type === "recovery" && !S.linkAsk) {
             S.recovering = true;
             S.npMode = "recover";
-          } else {
-            toast(
-              type === "email_change" ? "Tu email nuevo quedó confirmado." : "¡Listo! Tu cuenta quedó activada.",
-            );
+          } else if (msg) {
+            toast(msg);
           }
         } catch (err) {
           toast(
@@ -229,7 +232,24 @@ async function boot() {
     // vuelta de conectar Mercado Pago (mp-oauth): ?mp_connected=1, o 0 con el motivo en mp_error. Al Perfil del
     // panel, donde está Cobros, con el resultado a la vista (antes volvía al inicio sin decir nada)
     const mpBack = params.get("mp_connected");
-    if (mpBack === "1" || mpBack === "0") {
+    if ((mpBack === "1" || mpBack === "0") && params.get("mp_staff") === "1") {
+      // 3d (D49): volvió un integrante que conectó SU cuenta con el link de la dueña (no tiene sesión en TuTiempo)
+      const why = params.get("mp_error");
+      toast(
+        mpBack === "1"
+          ? "¡Listo! Conectaste tu Mercado Pago. Falta que el negocio lo confirme para que tus señas se cobren ahí."
+          : why === "cuenta_en_uso"
+            ? "Esa cuenta de Mercado Pago ya cobra en otro lugar de TuTiempo. Probá con otra o hablalo con el negocio."
+            : why === "vencido"
+              ? "El link venció (dura 24 horas). Pedile al negocio uno nuevo."
+              : why === "cancelado"
+                ? "No autorizaste en Mercado Pago, así que no se conectó tu cuenta."
+                : "No se pudo conectar tu Mercado Pago. Pedile al negocio un link nuevo.",
+      );
+      if (S.barberAuth) {
+        start = "/panel/perfil?ver=equipo";
+      }
+    } else if (mpBack === "1" || mpBack === "0") {
       S.mpBack = mpBack === "1" ? "ok" : params.get("mp_error") || "error";
       if (S.barberAuth) {
         start = "/panel/perfil";
