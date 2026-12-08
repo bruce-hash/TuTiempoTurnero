@@ -2193,7 +2193,8 @@ async function turnoConMargen(p) {
   await ctx6.close();
   // ---------- D33: una cuenta es de cliente o de negocio ----------
   const ctx8 = await b.newContext({ viewport: { width: 1366, height: 900 } }); const p8 = await ctx8.newPage(); p8.on("pageerror", (e) => errs.push(e.message));
-  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin");
+  // como en los otros ingresos: el arranque vuelve a dibujar la pantalla (y borra lo escrito) hasta que terminan sus pedidos
+  await p8.goto(BASE + "/ingresar"); await p8.waitForSelector("#fLogin"); await p8.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await p8.fill("#ai_e", "sofia@test.ar"); await p8.fill("#ai_p", "prestador123"); await p8.click("#fLogin button[type=submit]"); await p8.waitForSelector(".bhead", { timeout: 8000 }).catch(() => {}); await p8.waitForTimeout(400);
   ok("C13: desde /ingresar, el prestador entra a su Agenda", new URL(p8.url()).pathname === "/panel/agenda", p8.url() + " " + (await p8.locator("#app").innerText().catch(() => "")).slice(0, 300));
   await p8.click("nav .acct-btn"); await p8.waitForSelector("#acctMenu:not([hidden])");
