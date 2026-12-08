@@ -108,7 +108,7 @@ const handlers: Record<string, (req: Request) => Promise<Response>> = {};
 let loading = "";
 const realServe = Deno.serve.bind(Deno);   // el de verdad, para los servidores falsos de la prueba
 (Deno as any).serve = (h: any) => { handlers[loading] = typeof h === "function" ? h : h.handler; return { finished: Promise.resolve(), shutdown: async () => {} }; };
-for (const n of ["mp-oauth", "mp-create-preference", "mp-webhook", "mp-refunds", "mp-reconcile", "dni-cleanup", "email-send", "push-send", "holidays-sync"]) {
+for (const n of ["mp-oauth", "mp-create-preference", "mp-webhook", "mp-refunds", "mp-reconcile", "dni-cleanup", "email-send", "push-send", "holidays-sync", "guest-booking"]) {
   loading = n;
   await import(`../../supabase/functions/${n}/index.ts`);
 }
@@ -1378,6 +1378,85 @@ ok("D43: al reactivarlo, «Tu cuenta de TuTiempo está activa de nuevo»", ej.se
      rr.status === 409 && (await body(rr)).error === "provider_mp_not_connected");
   ok("3d: la principal sigue siendo la del negocio", Number(await one("select id from mp_accounts where provider_id = $1 and status = 'active' and is_primary", [p3])) === Number(P1.id));
   await q("update app_settings set secondary_accounts_on = false");
+}
+
+
+// ---------- F3 (D51, D71): la reserva sin cuenta (guest-booking) y su email con el enlace (email-send) ----------
+{
+  const own9 = crypto.randomUUID();
+  await q("insert into auth.users (id, email, raw_user_meta_data) values ($1, 'dueno-f3@fn.test', '{\"full_name\":\"Dueño F3\"}')", [own9]);
+  const p9 = Number(await one("select register_provider('Barbería Sin Cuenta', 'Calle 9', array['b'], '2284 9', '30999888')", [], own9));
+  await q("update providers set status = 'active' where id = $1", [p9]);
+  await q("update provider_settings set online = true, notice_min = 0 where provider_id = $1", [p9]);
+  await q("delete from provider_hours where provider_id = $1", [p9]);
+  await q("insert into provider_hours select $1, g, 1, '08:00', '21:00' from generate_series(0, 6) g", [p9]);
+  const sv9 = Number(await one("insert into services (provider_id, category_id, name, duration_min, price) values ($1, 'b', 'Corte', 30, 10000) returning id", [p9], own9));
+  mp.codigo("c-f3", "9901");
+  await oauth(own9, "c-f3");
+  const gb = (extra: Record<string, unknown>) => fn("guest-booking", new Request("https://fn.test/functions/v1/guest-booking", {
+    method: "POST", headers: { Origin: SITE, "Content-Type": "application/json" }, body: JSON.stringify(extra) }));
+  const day = new Date(Date.now() + 4 * 864e5).toISOString().slice(0, 10);
+  const datos = (hh: number, more: Record<string, unknown> = {}) => ({ action: "book", request_id: crypto.randomUUID(), service: sv9,
+    start: `${day}T${String(hh).padStart(2, "0")}:00:00-03:00`, first: "Ana", last: "Sin Cuenta", phone: "2284 999 000", email: "ana-f3@fn.test", ...more });
+  let rr = await gb(datos(9));
+  ok("F3: apagado, guest-booking responde guests_off (409)", rr.status === 409 && (await body(rr)).error === "guests_off");
+  await q("update app_settings set guests_on = true");
+  rr = await gb({ action: "book", request_id: "no-es-uuid", service: sv9, start: "mañana" });
+  ok("F3: un pedido sin request_id ni fecha válidos: bad_request (400)", rr.status === 400 && (await body(rr)).error === "bad_request");
+  rr = await gb(datos(9, { phone: "12" }));
+  ok("F3: los datos los valida la base (bad_guest_phone)", rr.status === 409 && (await body(rr)).error === "bad_guest_phone");
+  const req1 = datos(10);
+  rr = await gb(req1);
+  const b1 = await body(rr);
+  const pf = mp.preferencias.at(-1)!;
+  ok("F3: reserva sin sesión: el cobro en Mercado Pago, el token de regreso y el enlace del navegador",
+     rr.status === 200 && /^https?:/.test(b1.init_point) && /^[0-9a-f]{64}$/.test(b1.guest_token) && b1.booking_ids?.length === 1, JSON.stringify(b1));
+  ok("F3: el monto sale de la base y la preferencia lleva el email del invitado, sin datos personales en metadata",
+     pf.body.items?.[0]?.unit_price === Number(await one("select deposit + client_fee + mp_fee from bookings where id = $1", [b1.booking_ids[0]]))
+     && pf.body.payer?.email === "ana-f3@fn.test" && JSON.stringify(pf.body.metadata) === JSON.stringify({ booking_ids: b1.booking_ids, guest: true }), JSON.stringify(pf.body));
+  rr = await gb(req1);
+  const b1b = await body(rr);
+  ok("F3: el mismo intento otra vez: los mismos turnos (idempotente)", rr.status === 200 && JSON.stringify(b1b.booking_ids) === JSON.stringify(b1.booking_ids));
+  rr = await gb({ action: "pay", token: b1.guest_token });
+  ok("F3: «Pagar la seña» con el enlace, recién abierto otro cobro: espera (hold_expired)", rr.status === 409 && (await body(rr)).error === "hold_expired");
+  await q("update mp_checkouts set created_at = now() - interval '1 minute' where $1 = any(booking_ids)", [b1.booking_ids[0]]);
+  rr = await gb({ action: "pay", token: b1.guest_token });
+  ok("F3: «Pagar la seña» con el enlace abre otro cobro", rr.status === 200 && /^https?:/.test((await body(rr)).init_point));
+  rr = await gb({ action: "pay", token: "0".repeat(64) });
+  ok("F3: con un enlace que no existe, el mismo error", rr.status === 409 && (await body(rr)).error === "hold_expired");
+  // el cobro no se puede abrir (Mercado Pago cae): se sueltan los horarios
+  mp.estado.preferenciaRota = true;
+  rr = await gb(datos(12, { email: "beto-f3@fn.test", phone: "2284 999 111" }));
+  mp.estado.preferenciaRota = false;
+  ok("F3: si el cobro no se abre, los horarios se sueltan (guest_release)",
+     rr.status >= 400 && Number(await one("select count(*) from bookings b join booking_guests g on g.id = b.guest_id where g.email = 'beto-f3@fn.test' and b.status = 'hold'")) === 0);
+  // el pago y el email con el enlace
+  mp.pago({ id: "99001", collector: "9901", status: "approved", amount: Number(pf.body.items[0].unit_price), fee: 0, ref: b1.booking_ids.join(",") });
+  rr = await webhook(p9, null, "99001");
+  ok("F3: el pago confirma el turno del invitado", (await one("select status from bookings where id = $1", [b1.booking_ids[0]])) === "confirmed");
+  await q("delete from email_outbox where guest_id is null");
+  const LKEY = "llave-de-enlaces-de-invitados-de-prueba-0123";
+  let ej = await body(await emailRun());
+  ok("F3: sin GUEST_LINK_KEY, el email del invitado no sale (queda para el reintento) y no se registra ningún enlace",
+     ej.failed === 1 && ej.sent === 0 && Number(await one("select count(*) from guest_links where via = 'email'")) === 0, JSON.stringify(ej));
+  Deno.env.set("GUEST_LINK_KEY", LKEY);
+  await q("update email_outbox set next_attempt_at = now() where guest_id is not null");
+  const antes = rs.enviados.length;
+  ej = await body(await emailRun());
+  const mail = rs.enviados.slice(antes).find((e) => (e.body.to as string[])[0] === "ana-f3@fn.test")?.body;
+  const oid = Number(await one("select id from email_outbox where guest_id is not null and kind = 'conf'"));
+  const etok = await hmacHex(LKEY, `tt-guest-email:${oid}`);
+  ok("F3: el email de confirmación va al invitado con «Ver mi reserva» y su enlace en el fragmento (sin Mi perfil)",
+     ej.sent === 1 && mail?.html.includes(`https://tutiempo.com.ar/turnos#${etok}`) && mail?.html.includes("Ver mi reserva") && !mail?.html.includes("/cuenta")
+     && mail?.text.includes(`Ver mi reserva: https://tutiempo.com.ar/turnos#${etok}`) && mail?.html.includes("por tu reserva en TuTiempo"),
+     JSON.stringify({ ej, texto: mail?.text }));
+  const res = await one("select guest_reservation($1)", [etok]);
+  ok("F3: el enlace del email anda y comprueba el email", res?.bookings?.[0]?.status === "confirmed"
+     && (await one("select email_verified_at is not null from booking_guests where email = 'ana-f3@fn.test'")) === true);
+  ok("F3: en la base, solo el hash del enlace del email", Number(await one("select count(*) from guest_links where token_hash = $1", [etok])) === 0
+     && Number(await one("select count(*) from guest_links where outbox_id = $1", [oid])) === 1);
+  Deno.env.delete("GUEST_LINK_KEY");
+  await q("update app_settings set guests_on = false");
 }
 
 

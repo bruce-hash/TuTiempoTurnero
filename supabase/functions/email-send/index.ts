@@ -7,14 +7,14 @@
 // La llama pg_cron cada 5 minutos (public.run_email_send) con CRON_SECRET; cualquier otra llamada se rechaza.
 // Secretos: RESEND_API_KEY, EMAIL_FROM ("TuTiempo <avisos@tutiempo.com.ar>") y EMAIL_REPLY_TO (soporte). EMAIL_API_URL
 // existe solo para las pruebas (un Resend falso): sin ese secreto, la API real.
-import { admin, cronOnly, json } from "../_shared/util.ts";
+import { admin, cronOnly, hmacHex, json } from "../_shared/util.ts";
 import { renderNotice } from "../_shared/email.ts";
 
 const API = (Deno.env.get("EMAIL_API_URL") ?? "").replace(/\/+$/, "") || "https://api.resend.com";
 // Resend acepta 2 pedidos por segundo
 const GAP_MS = Number(Deno.env.get("EMAIL_GAP_MS") ?? "550");
 
-type Due = { id: number; to_email: string; subject: string; body: string; provider_name: string; site_url: string; optional: boolean; for_provider: boolean };
+type Due = { id: number; to_email: string; subject: string; body: string; provider_name: string; site_url: string; optional: boolean; for_provider: boolean; guest?: boolean };
 
 Deno.serve(async (req) => {
   const denied = cronOnly(req);
@@ -28,7 +28,20 @@ Deno.serve(async (req) => {
   let sent = 0, failed = 0;
   for (const [i, e] of ((rows as Due[]) ?? []).entries()) {
     if (i > 0 && GAP_MS > 0) await new Promise((ok) => setTimeout(ok, GAP_MS));
-    const { html, text } = renderNotice(e);
+    // F3 (D71): el email de una reserva sin cuenta lleva su enlace, uno por fila de la cola (los reintentos, el mismo):
+    // HMAC del id con GUEST_LINK_KEY; en la base, solo su hash (guest_email_link). Sin la llave o sin registrarlo, no sale
+    // (queda para el reintento); los de las cuentas siguen igual.
+    let guestToken: string | null = null;
+    if (e.guest) {
+      const linkKey = Deno.env.get("GUEST_LINK_KEY") ?? "";
+      if (linkKey.length < 32) { failed++; console.error("email", e.id, "falta GUEST_LINK_KEY (32 caracteres o más)"); continue; }
+      guestToken = await hmacHex(linkKey, `tt-guest-email:${e.id}`);
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(guestToken))))
+        .map((b) => b.toString(16).padStart(2, "0")).join("");
+      const { data: linked, error: le } = await db.rpc("guest_email_link", { p_outbox: e.id, p_hash: hash });
+      if (le || linked !== true) { failed++; console.error("email", e.id, "no se pudo registrar el enlace del invitado", le?.message ?? ""); continue; }
+    }
+    const { html, text } = renderNotice({ ...e, guest_token: guestToken });
     let result: { ok: boolean; id?: string; error?: string; permanent?: boolean };
     try {
       const r = await fetch(`${API}/emails`, {

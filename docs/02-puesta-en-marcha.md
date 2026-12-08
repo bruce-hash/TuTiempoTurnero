@@ -108,6 +108,13 @@ un secreto de esa función. Después, la prueba de punta a punta (sección 4).
 Lo que sigue (Etapa A con sus secciones por bloque, y Etapa B) es el detalle de cada paso y lo que cambia al pasar de un
 bloque al siguiente en un entorno que ya estaba armado.
 
+### F3 · Reservas sin cuenta (D71, apagadas)
+- Migración `20261207235950_reservas_sin_cuenta.sql` y Edge Functions `guest-booking` (nueva, sin `verify_jwt`) y `email-send`.
+- Secreto nuevo `GUEST_LINK_KEY` (32 caracteres o más, al azar; no cambiarlo después: los enlaces de los emails ya enviados
+  dejan de andar). Sin él, los emails a invitados quedan en la cola sin mandarse.
+- En Supabase Auth **no** activar los inicios de sesión anónimos: el invitado no tiene sesión, entra con su enlace.
+- Quedan apagadas (`guests_on = false`) hasta que se prendan desde el admin.
+
 ### 4/11 · Campanita de avisos (D36)
 - Sin migraciones ni Edge Functions: se sube el `dist/` nuevo. Va después del Bloque 3 (usa sus avisos de ofertas).
 
