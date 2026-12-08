@@ -62,6 +62,10 @@ function noticeAction(notice) {
   if (notice.kind === "mp_linked") {
     return go("perfil", "Ver Mercado Pago");
   }
+  // 3d (D49, D57): la cuenta de un integrante (conectó la suya y falta confirmarla, o sus señas van a la tuya)
+  if (notice.kind === "mp_staff") {
+    return go("equipo", "Ver equipo");
+  }
   // 7/11 · Feriados; 10/11: cerrados por defecto. «El lunes 23/11 es feriado y tu agenda está cerrada. ¿Vas a trabajar?»
   // y «Tenés N turnos el …, que es feriado…», con Abrir el día / Dejarlo cerrado (o lo que ya eligió)
   if ((notice.kind === "holiday" || notice.kind === "holiday_bookings") && notice.ref) {
@@ -127,6 +131,7 @@ const NOTICE_TITLE = {
   mp_connect: "Mercado Pago",
   mp_reconnect: "Mercado Pago",
   mp_linked: "Cambió tu cuenta de Mercado Pago",
+  mp_staff: "Mercado Pago de tu equipo",
   mp_cost: "Mercado Pago",
   mp_refunded: "Cobros",
   mp_charged_back: "Cobros",
@@ -135,7 +140,7 @@ const NOTICE_TITLE = {
   suspended: "Cuenta suspendida",
   reactivated: "Cuenta activa",
 };
-const NOTICE_IC = { new_booking: "agenda", client_cancel: "agenda", new_follower: "clientes", holiday: "agenda", holiday_bookings: "agenda", mp_term: "mp", mp_connect: "mp", mp_reconnect: "mp", mp_linked: "mp", mp_cost: "mp", mp_refunded: "efectivo", mp_charged_back: "aviso", mp_in_mediation: "aviso", suspended: "pausa", reactivated: "ok" };
+const NOTICE_IC = { new_booking: "agenda", client_cancel: "agenda", new_follower: "clientes", holiday: "agenda", holiday_bookings: "agenda", mp_term: "mp", mp_connect: "mp", mp_reconnect: "mp", mp_linked: "mp", mp_staff: "mp", mp_cost: "mp", mp_refunded: "efectivo", mp_charged_back: "aviso", mp_in_mediation: "aviso", suspended: "pausa", reactivated: "ok" };
 // el botón de la cabecera y, si está abierta, la lista
 export function bell() {
   if (!bellShown()) {

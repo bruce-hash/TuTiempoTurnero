@@ -405,6 +405,27 @@ registerClick("admStamps", (ev, el, act) => {
   S.stampsOn = on;
   done();
 });
+// 3d (D58): Mercado Pago de cada integrante, para toda la plataforma
+registerClick("admSecondary", (ev, el) => {
+  const on = S.secondaryOn !== true;
+  const done = () => {
+    toast(on ? "Listo: cada integrante puede conectar su Mercado Pago." : "Listo: los turnos nuevos se cobran en la cuenta de la dueña.");
+    render();
+  };
+  if (LIVE) {
+    el.disabled = true;
+    api.m
+      .adminSetSecondary(on)
+      .then(() => api.requireDni())
+      .then(done)
+      .catch(() => {
+        el.disabled = false;
+      });
+    return;
+  }
+  S.secondaryOn = on;
+  done();
+});
 // D62 (S04): tope de reservas sin pagar de cuentas nuevas por negocio
 registerSubmit("fNewHolds", (ev) => {
   const max = Number($("#nhMax").value);

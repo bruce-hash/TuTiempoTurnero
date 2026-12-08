@@ -199,16 +199,18 @@ export function cronOnly(req: Request): Response | null {
 // sin ese secreto, siempre la real.
 export const MP_API = (Deno.env.get("MP_API_URL") ?? "").replace(/\/+$/, "") || "https://api.mercadopago.com";
 
-// Cuenta de Mercado Pago de un prestador (tabla mp_accounts, Bloque 1). Una sola "active" por prestador: la única que
-// crea cobros. Las "refunds_only" (desconectadas o reemplazadas) sirven solo para devoluciones y consultas.
+// Cuenta de Mercado Pago de un prestador (tabla mp_accounts, Bloque 1). Una sola principal "active" por prestador; desde
+// el 3d, además, una secundaria "active" por integrante (is_primary = false, cobra solo confirmada). Las "refunds_only"
+// (desconectadas o reemplazadas) sirven solo para devoluciones y consultas.
 export type MpAccount = {
   id: number; provider_id: number; mp_user_id: string | null; status: "active" | "refunds_only" | "purged";
   access_token: string | null; refresh_token: string | null; expires_at: string | null;
+  is_primary?: boolean; confirmed_at?: string | null;
 };
-const ACCOUNT_COLS = "id, provider_id, mp_user_id, status, access_token, refresh_token, expires_at";
+const ACCOUNT_COLS = "id, provider_id, mp_user_id, status, access_token, refresh_token, expires_at, is_primary, confirmed_at";
 
 export async function activeAccount(db: SupabaseClient, pid: number): Promise<MpAccount | null> {
-  const data = must("leer la cuenta activa de MP", await db.from("mp_accounts").select(ACCOUNT_COLS).eq("provider_id", pid).eq("status", "active").maybeSingle());
+  const data = must("leer la cuenta activa de MP", await db.from("mp_accounts").select(ACCOUNT_COLS).eq("provider_id", pid).eq("status", "active").eq("is_primary", true).maybeSingle());
   return (data as MpAccount) ?? null;
 }
 export async function accountById(db: SupabaseClient, id: number): Promise<MpAccount | null> {
