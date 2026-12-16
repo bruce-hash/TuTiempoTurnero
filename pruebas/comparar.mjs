@@ -162,6 +162,10 @@ async function normalizar(page) {
     document.querySelectorAll("#app [data-act=admReqDni]").forEach((toggle) => toggle.closest(".panel").remove());
     // F3 (D71, cambio a propósito): la pestaña Comisión suma "Reservas sin cuenta" (apagadas); lo nuevo lo prueba e2e.js
     document.querySelectorAll("#app [data-act=admGuests]").forEach((toggle) => toggle.closest(".panel")?.remove());
+    // 16/12 (cambio a propósito): el rubro nuevo «Maquillaje» (k) suma su tarjeta en el inicio, su casilla en los rubros del
+    // perfil y del alta y su fila en «Rubros · turnos del mes» del admin. Se sacan; lo nuevo lo prueban rutas.js y ancho.mjs
+    document.querySelectorAll("#app .segtile.seg-k, #app input#rc-k, #app input#bc-k").forEach((el) => (el.closest("label") || el).remove());
+    document.querySelectorAll("#app .srow").forEach((row) => { if (/Maquillaje/.test(row.querySelector(".srow-h")?.textContent || "")) row.remove(); });
     // los avisos flotantes (toast, notif) duran unos segundos: según lo rápido que vaya la máquina, el del paso anterior
     // todavía se ve o ya no. No son parte de la pantalla: se esconden en las dos versiones
     // (además display:none: en la versión de referencia el CSS de .notif le gana a hidden y la pastilla vacía se veía siempre)

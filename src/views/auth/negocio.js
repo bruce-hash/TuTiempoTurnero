@@ -26,6 +26,7 @@ export const SVC_EXAMPLES = {
   l: [["Lifting", 60], ["Extensiones clásicas", 120], ["Service", 60]],
   u: [["Esmaltado semipermanente", 60], ["Kapping", 75], ["Esculpidas", 120]],
   d: [["Cera piernas completas", 45], ["Cavado", 20], ["Cejas", 15]],
+  k: [["Maquillaje social", 60], ["Maquillaje de novia", 120], ["Maquillaje de fiesta", 75], ["Maquillaje para eventos", 60], ["Clase de automaquillaje", 120]],
 };
 // Paso 3: plantillas de horarios. days: [dow, [desde, hasta], [desde, hasta] | null]
 export const HOUR_TEMPLATES = [

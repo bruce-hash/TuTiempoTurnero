@@ -150,14 +150,14 @@ ok("resto: sin partes, el medio que anotó el prestador", restSplit({ price: 400
 
 // 4/11 · íconos propios: la interfaz no vuelve a usar emojis (van ic("nombre"), src/lib/iconos.js). Se permiten solo en
 // comentarios, en el dato que marca un día bloqueado ("🏖️ " al principio del servicio) y, desde el 10/11 (lo eligió Bruno),
-// en los seis rubros de src/lib/rubros.js. La demo (src/demo/) no entra al build de producción.
-const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: "✨" };
+// en los siete rubros de src/lib/rubros.js. La demo (src/demo/) no entra al build de producción.
+const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: "✨", k: "💄" };
 {
   const PICTO = /[\u{1F300}-\u{1FAFF}\u2600-\u26FF\u2700-\u27BF\u2B50\u23F0-\u23FF]/u;
   const TYPO = new Set(["✓", "✕", "★", "☆", "✗"]);
   const ALLOWED = [/isDayBlock = /, /svc: "🏖️ " \+ reason/, /run\.why\.replace\(\/\^🏖️/, /svc\.replace\(\/\^🏖️/,
     // la fila de un rubro con su emoji (solo en rubros.js, ver abajo)
-    /^\s*\["[bpmlud]", "[^"]+", "[^"]+", "(💈|✂|🌿|👁|💅|✨)"\],$/];
+    /^\s*\["[bpmludk]", "[^"]+", "[^"]+", "(💈|✂|🌿|👁|💅|✨|💄)"\],$/];
   const found = [];
   const scanDir = (dir) => {
     for (const name of fs.readdirSync(dir)) {
@@ -201,7 +201,7 @@ const RUBRO_EMOJIS = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: 
 // 10/11 · los rubros vuelven a sus emojis de antes del #55 (lo demás sigue con ic())
 {
   const { CATS } = await import("../src/lib/rubros.js");
-  ok("rubros: cada uno con su emoji de antes", CATS.length === 6 && CATS.every(([id, , , emoji]) => RUBRO_EMOJIS[id] === emoji), CATS.map((row) => row[0] + "=" + row[3]).join(" "));
+  ok("rubros: cada uno con su emoji de antes", CATS.length === 7 && CATS.every(([id, , , emoji]) => RUBRO_EMOJIS[id] === emoji), CATS.map((row) => row[0] + "=" + row[3]).join(" "));
 }
 
 // S20 (auditoría v3): en «Desplegar prueba», los secretos de Supabase y el token de GitHub no quedan al alcance del código

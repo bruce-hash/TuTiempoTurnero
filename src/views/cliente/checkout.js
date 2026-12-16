@@ -184,7 +184,7 @@ export function vCheckoutTurno() {
    ${intakeBox(prov, cat)}
    ${guest ? guestBox() : ""}
    ${
-     S.payM === "reward" || guest
+     S.payM === "reward" || guest || rubro.reps.length < 2
        ? ""
        : `<div class="panel"><p class="lbl">¿Lo hacés seguido?</p>
      <div class="seg3" role="group" aria-label="Repetir turno">${rubro.reps

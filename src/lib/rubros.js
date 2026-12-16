@@ -9,6 +9,7 @@ export const CATS = [
   ["l", "Pestañas", "Pestañas", "👁"],
   ["u", "Uñas", "Uñas", "💅"],
   ["d", "Depilación", "Depilación", "✨"],
+  ["k", "Maquillaje", "Maquillaje", "💄"],
 ];
 export const CAT = Object.fromEntries(
   CATS.map((row) => [
@@ -36,6 +37,7 @@ export const CAT_SLUGS = {
   l: "pestanas",
   u: "unas",
   d: "depilacion",
+  k: "maquillaje",
 };
 export const catName = (id) => catInfo(id).one;
 // Rubro con el que se muestra un prestador: el que se está mirando (ctx o el filtro del listado) si lo tiene; si no,
@@ -209,6 +211,31 @@ export const RUBRO = {
       ["Crema post depilación", 8e3, 6, 2],
       ["Exfoliante corporal", 9500, 4, 2],
       ["Gel de aloe", 6e3, 8, 3],
+    ],
+  },
+  // 16/12: maquillaje. Sin retoque ni repetición (cada turno es para una ocasión) y sin adicionales de ejemplo: los
+  // servicios, precios y duraciones los carga cada profesional.
+  k: {
+    every: 0,
+    note: "Vení con la cara limpia, sin maquillaje y con la piel hidratada.",
+    buffer: 10,
+    reps: [0],
+    add: [],
+    q: [
+      ["ocasion", "¿Para qué ocasión?", ["Social", "Fiesta", "Novia", "Evento", "Fotos", "Clase"]],
+      ["piel", "Tipo de piel", ["Normal", "Seca", "Grasa", "Mixta", "Sensible"]],
+      ["alergia", "¿Alguna alergia a productos o maquillaje?", "text"],
+    ],
+    ficha: [
+      ["piel", "Tipo y tono de piel"],
+      ["estilo", "Estilo que le gusta"],
+      ["alergias", "Alergias o sensibilidad"],
+    ],
+    back: "te toca tu maquillaje",
+    prods: [
+      ["Desmaquillante bifásico", 8e3, 6, 2],
+      ["Fijador de maquillaje", 12e3, 4, 2],
+      ["Primer hidratante", 11e3, 4, 2],
     ],
   },
 };
