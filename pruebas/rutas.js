@@ -78,6 +78,10 @@ async function turnoConMargen(p) {
   ok("/ → inicio con el título del sitio", s.view === "home" && (await page.title()) === "TuTiempo · Turnos online en Olavarría");
   s = await go(page, "/rubro/unas");
   ok("/rubro/unas → inicio filtrado por Uñas (slug de categories)", s.view === "home" && s.cat === "u" && (await page.title()) === "Uñas en Olavarría · TuTiempo");
+  // 16/12: el rubro nuevo, con la misma dirección y el mismo título que los demás (y en el sitemap de producción)
+  s = await go(page, "/rubro/maquillaje");
+  ok("/rubro/maquillaje → inicio filtrado por Maquillaje, con su tarjeta en el selector", s.view === "home" && s.cat === "k" && (await page.title()) === "Maquillaje en Olavarría · TuTiempo" && !!(await page.$(".segtile.seg-k[aria-pressed=true]")));
+  ok("/rubro/maquillaje está en public/sitemap.xml", fs.readFileSync(path.join(__dirname, "..", "public", "sitemap.xml"), "utf8").includes("https://tutiempo.com.ar/rubro/maquillaje</loc>"));
   s = await go(page, "/rubro/no-existe");
   ok("/rubro/no-existe → no encontrado", s.view === "notfound");
   s = await go(page, "/buscar?q=corte");

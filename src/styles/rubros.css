@@ -19,6 +19,8 @@ body[data-seg="b"] .lbl{letter-spacing:.16em}
 .seg-b .btn-pri:hover{background:#d9d9d9}
 body[data-seg="p"] .hero h1 em,.seg-p .hero h1 em{font-style:italic}
 body[data-seg="p"] .ph-i,.seg-p .ph-i{font-style:italic;font-weight:500}
+/* 16/12 · Maquillaje: el mismo acento en cursiva que Peluquerías */
+body[data-seg="k"] .hero h1 em,.seg-k .hero h1 em{font-style:italic}
 .hero h1{font-family:var(--font-d)}
 /* Selector de segmento en el inicio */
 .segpick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:22px auto 0;max-width:900px}
