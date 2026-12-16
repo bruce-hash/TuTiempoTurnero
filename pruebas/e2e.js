@@ -130,8 +130,8 @@ async function turnoConMargen(p) {
   ok("conteo por rubro", (await pg.locator(".segtile.seg-l").innerText()).includes("1 con turnos"));
   // 10/11: los rubros con sus emojis de antes y la tarjeta de Barberías como las demás (sin mayúsculas)
   const tiles = await pg.evaluate(() => [...document.querySelectorAll(".segtile")].map((tile) => ({ k: tile.className.match(/seg-(\w)/)[1], ic: tile.querySelector(".st-k").textContent.trim(), svg: !!tile.querySelector(".st-k svg"), tt: getComputedStyle(tile.querySelector("b")).textTransform })));
-  const RUB = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: "✨" };
-  ok("rubros del inicio con su emoji", tiles.length === 6 && tiles.every((tile) => tile.ic === RUB[tile.k] && !tile.svg), JSON.stringify(tiles));
+  const RUB = { b: "💈", p: "✂", m: "🌿", l: "👁", u: "💅", d: "✨", k: "💄" };
+  ok("rubros del inicio con su emoji", tiles.length === 7 && tiles.every((tile) => tile.ic === RUB[tile.k] && !tile.svg), JSON.stringify(tiles));
   ok("Barberías sin mayúsculas, como las demás", tiles.every((tile) => tile.tt === "none"), JSON.stringify(tiles.map((tile) => tile.tt)));
   await pg.click(".segtile.seg-u"); await wait();
   ok("rubro Uñas: Sofía con paleta coral", (await seg()) === "u" && (await pg.locator(".grid .card.seg-u").count()) === 1);
@@ -695,7 +695,16 @@ async function turnoConMargen(p) {
         await pc3.click(".conq button:has-text('Lucía')"); await pc3.waitForTimeout(300);
         const days = await pc3.evaluate(() => [...document.querySelectorAll(".wk .wd:not([disabled])")].map((d) => new Date(d.dataset.day + "T12:00:00").getDay()));
         ok("3b-3: con Lucía, solo los martes", days.length > 0 && days.every((d) => d === 2), JSON.stringify(days));
-        await pc3.click(".wk .wd:not([disabled]) >> nth=0"); await pc3.waitForTimeout(200);
+        // el primer martes con horarios libres: un martes de noche (de 20 a 24 de Argentina) el de hoy sigue habilitado pero
+        // ya no tiene horarios, y el próximo está en la semana siguiente
+        for (let week = 0; week < 3 && !(await pc3.locator(".slot[data-slot]").count()); week++) {
+          if (week) { await pc3.click(".pk-nav[data-wk='1']"); await pc3.waitForTimeout(200); }
+          const wdays = pc3.locator(".wk .wd:not([disabled])");
+          for (let i = 0, n = await wdays.count(); i < n; i++) {
+            await wdays.nth(i).click(); await pc3.waitForTimeout(200);
+            if (await pc3.locator(".slot[data-slot]").count()) break;
+          }
+        }
         await pc3.click(".slot[data-slot] >> nth=0"); await pc3.click("[data-act=reservarT]"); await pc3.waitForTimeout(400);
         ok("3b-3: sin sesión, el ticket de la reserva dice «con Lucía»", (await pc3.locator(".tk").innerText().catch(() => "")).includes("con Lucía"));
         await cctx.close();
